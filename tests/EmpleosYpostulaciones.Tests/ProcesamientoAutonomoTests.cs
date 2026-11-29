@@ -99,7 +99,7 @@ public sealed class ProcesamientoAutonomoTests
     }
 
     [Fact]
-    public void PendientesSinMinimoYRecomendacionesConPisoDe50()
+    public void PendientesSinMinimoYRecomendacionesConPisoDe10()
     {
         var ahora = DateTime.UtcNow;
         var usuario = Guid.NewGuid();
@@ -113,7 +113,7 @@ public sealed class ProcesamientoAutonomoTests
                 ModalidadTrabajo.Remoto, TipoContrato.TiempoCompleto, null)
         };
         var datos = new DatosExternosOrdenamiento("Antiguos", null, new Dictionary<Guid, decimal>
-        { [baja] = 0, [recomendada] = 50, [inferior] = 49 });
+        { [baja] = 0, [recomendada] = 10, [inferior] = 9 });
         var candidatos = OrdenamientoPendientesService.SeleccionarCandidatos(guardadas, datos,
             new HashSet<Guid>(), 0, ahora);
         Assert.Equal(new[] { baja, sinPuntaje, recomendada }, candidatos.Select(x => x.EmpleoId));
@@ -136,6 +136,21 @@ public sealed class ProcesamientoAutonomoTests
         Assert.All(candidatos, x => Assert.Equal(PreparacionPostulacion.FuenteRecomendaciones, x.FuenteOferta));
     }
 
+    [Fact]
+    public async Task SeleccionPorEtapas_SinPendientes_UsaRecomendacionesSoloEnSegundaEtapa()
+    {
+        var alta = Guid.NewGuid(); var baja = Guid.NewGuid();
+        var datos = new DatosExternosOrdenamiento("Prioridad", null, new Dictionary<Guid, decimal> { [alta] = 80, [baja] = 49 });
+        var fuente = new RecomendacionesInternasFalsas(datos);
+        var servicio = new OrdenamientoPendientesService(new SinPendientesRepo(), fuente, fuente);
+        var usuario = Guid.NewGuid();
+        Assert.Empty(await servicio.ListarCandidatosInternosAsync(usuario, 50, fuente: PreparacionPostulacion.FuentePendientes));
+        Assert.Equal(0, fuente.ConsultasInternas);
+        var candidatos = await servicio.ListarCandidatosInternosAsync(usuario, 50, fuente: PreparacionPostulacion.FuenteRecomendaciones);
+        Assert.Equal(alta, Assert.Single(candidatos).EmpleoId);
+        Assert.Equal(1, fuente.ConsultasInternas);
+    }
+
     private sealed class SinPendientesRepo : IOrdenamientoPendientesRepository
     {
         public Task<List<OfertaPendienteDatos>> ObtenerPendientesAsync(Guid usuarioId, CancellationToken ct = default) =>
@@ -146,7 +161,30 @@ public sealed class ProcesamientoAutonomoTests
         IDatosExternosOrdenamiento, IDatosExternosOrdenamientoInterno
     {
         public Task<DatosExternosOrdenamiento> ObtenerAsync(Guid usuarioId, string accessToken, CancellationToken ct = default) => Task.FromResult(datos);
-        public Task<DatosExternosOrdenamiento> ObtenerInternoAsync(Guid usuarioId, CancellationToken ct = default) => Task.FromResult(datos);
+        public int ConsultasInternas { get; private set; }
+        public Task<DatosExternosOrdenamiento> ObtenerInternoAsync(Guid usuarioId, CancellationToken ct = default)
+        {
+            ConsultasInternas++;
+            return Task.FromResult(datos);
+        }
+    }
+
+    [Fact]
+    public void OrdenManualRespetaPosicion_YAgregaNuevasAlFinal()
+    {
+        var ahora = DateTime.UtcNow;
+        var usuario = Guid.NewGuid();
+        var primera = Guid.NewGuid(); var segunda = Guid.NewGuid(); var nueva = Guid.NewGuid();
+        var guardadas = new List<OfertaPendienteDatos>
+        {
+            new(usuario, segunda, ahora.AddDays(-3), "Segunda", null, null, ModalidadTrabajo.Remoto, TipoContrato.TiempoCompleto, null, PosicionManual: 2),
+            new(usuario, primera, ahora.AddDays(-2), "Primera", null, null, ModalidadTrabajo.Remoto, TipoContrato.TiempoCompleto, null, PosicionManual: 1),
+            new(usuario, nueva, ahora, "Nueva", null, null, ModalidadTrabajo.Remoto, TipoContrato.TiempoCompleto, null)
+        };
+        var datos = new DatosExternosOrdenamiento("Manual", null, new Dictionary<Guid, decimal> { [primera] = 0, [segunda] = 99, [nueva] = 100 });
+        var candidatos = OrdenamientoPendientesService.SeleccionarCandidatos(guardadas, datos, new HashSet<Guid>(), 90, ahora);
+        Assert.Equal(new[] { primera, segunda, nueva }, candidatos.Select(x => x.EmpleoId));
+        Assert.All(candidatos, x => Assert.Equal(PreparacionPostulacion.FuentePendientes, x.FuenteOferta));
     }
 
     [Fact]

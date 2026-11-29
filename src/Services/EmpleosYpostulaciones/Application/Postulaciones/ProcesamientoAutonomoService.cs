@@ -47,17 +47,32 @@ public sealed class ProcesamientoAutonomoService(
         (!oferta.FechaCierre.HasValue || oferta.FechaCierre.Value > ahoraUtc) &&
         !Excluida(oferta, preferencias?.Exclusiones);
 
-    public async Task<int> EjecutarCicloAsync(CancellationToken ct = default)
+    public async Task<int> EjecutarCicloAsync(CancellationToken ct = default, Guid? soloUsuario = null)
     {
         // Nunca reservar trabajo si no existe el adaptador real del agente.
         if (!preparador.Disponible) return 0;
         var ahora = DateTime.UtcNow;
         var completadas = 0;
-        var usuarios = await registro.UsuariosHabilitadosAsync(ct);
+        List<Guid> usuarios;
+        if (soloUsuario.HasValue) usuarios = [soloUsuario.Value];
+        else
+        {
+            usuarios = await registro.UsuariosHabilitadosAsync(ct);
+            try
+            {
+                var legados = await consultas.UsuariosLegadosHabilitadosAsync(ct);
+                usuarios = usuarios.Union(await registro.UsuariosSinConfiguracionAsync(legados, ct)).ToList();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                await registro.RegistrarEvaluacionAsync(Guid.Empty, "No se pudieron consultar configuraciones legadas: " + ex.Message, null, ct);
+            }
+        }
         await registro.RegistrarCantidadUsuariosAsync(usuarios.Count, ct);
         foreach (var usuarioId in usuarios)
         {
             ct.ThrowIfCancellationRequested();
+            if (!soloUsuario.HasValue && diagnostico?.PuedeEvaluar(usuarioId) == false) continue;
             try
             {
             await Informar(usuarioId, "Evaluando", "Buscando ofertas elegibles.", null, ct);
@@ -68,7 +83,7 @@ public sealed class ProcesamientoAutonomoService(
                 continue;
             }
             var (inicio, fin) = DiaLocalUtc(DateTime.UtcNow, config.ZonaHoraria);
-            if (config.LimiteDiario is < 1 or > 10 || config.CompatibilidadMinima is < 0 or > 100)
+            if (config.LimiteDiario is < 1 or > 15 || config.CompatibilidadMinima is < 0 or > 100)
             {
                 await Informar(usuarioId, "ConfiguracionInvalida", "Revisá los límites de configuración.", null, ct);
                 continue;
@@ -90,21 +105,31 @@ public sealed class ProcesamientoAutonomoService(
                 await Informar(usuarioId, "Ocupado", "Ya existe una preparación en curso.", null, ct);
                 continue;
             }
-            var candidatos = await ordenamiento.ListarCandidatosInternosAsync(usuarioId, config.CompatibilidadMinima, ct);
-            var cantidadPendientes = candidatos.Count(x => x.FuenteOferta == PreparacionPostulacion.FuentePendientes);
-            var cantidadRecomendaciones = candidatos.Count(x => x.FuenteOferta == PreparacionPostulacion.FuenteRecomendaciones);
-            var minimoRecomendaciones = Math.Max(50, config.CompatibilidadMinima);
-            await Informar(usuarioId, "Candidatos",
-                $"Evaluando {cantidadPendientes} pendientes y {cantidadRecomendaciones} recomendaciones.", candidatos.Count, ct);
-            await registro.RegistrarEvaluacionAsync(usuarioId,
-                $"Pendientes={cantidadPendientes}; Recomendaciones={cantidadRecomendaciones}; MinimoRecomendaciones={minimoRecomendaciones}%", candidatos.Count, ct);
+            var candidatos = await ordenamiento.ListarCandidatosInternosAsync(usuarioId, config.CompatibilidadMinima, ct,
+                PreparacionPostulacion.FuentePendientes, config);
+            var cantidadPendientes = candidatos.Count;
+            var minimoRecomendaciones = Math.Max(10, config.CompatibilidadMinima);
+            await Informar(usuarioId, "Candidatos", $"Evaluando {cantidadPendientes} pendientes.", candidatos.Count, ct);
+            var consultadasRecomendaciones = false;
             var iniciado = false;
             var falloPreparacion = false;
             var descartes = new Dictionary<string, int>();
             void Descartar(string motivo) => descartes[motivo] = descartes.GetValueOrDefault(motivo) + 1;
-            foreach (var candidato in candidatos)
+            for (var indice = 0; ; indice++)
             {
                 ct.ThrowIfCancellationRequested();
+                if (indice >= candidatos.Count)
+                {
+                    if (consultadasRecomendaciones) break;
+                    consultadasRecomendaciones = true;
+                    var recomendaciones = await ordenamiento.ListarCandidatosInternosAsync(usuarioId,
+                        config.CompatibilidadMinima, ct, PreparacionPostulacion.FuenteRecomendaciones);
+                    candidatos.AddRange(recomendaciones);
+                    await registro.RegistrarEvaluacionAsync(usuarioId,
+                        $"Pendientes={cantidadPendientes}; Recomendaciones={recomendaciones.Count}; MinimoRecomendaciones={minimoRecomendaciones}%", candidatos.Count, ct);
+                    if (indice >= candidatos.Count) break;
+                }
+                var candidato = candidatos[indice];
                 var oferta = await registro.ObtenerOfertaAsync(candidato.EmpleoId, ct);
                 if (oferta is null || !Elegible(oferta, config.Preferencias, candidato.FuenteOferta, DateTime.UtcNow))
                 { Descartar("OfertaNoDisponibleOExcluida"); continue; }
@@ -121,9 +146,10 @@ public sealed class ProcesamientoAutonomoService(
                 catch (PostulacionException ex) when (ex.CodigoError is
                     "POSTULACION_DUPLICADA" or "IA_OCUPADA" or "PREPARACION_DUPLICADA" or
                     "OFERTA_NO_DISPONIBLE" or "OFERTA_FINALIZADA" or "OFERTA_NO_ENCONTRADA" or
-                    "PENDIENTE_RETIRADO" or "OFERTA_DESCARTADA")
+                    "PENDIENTE_RETIRADO" or "OFERTA_DESCARTADA" or "OFERTA_EN_ESPERA")
                 {
                     Descartar(ex.CodigoError);
+                    if (ex.CodigoError == "IA_OCUPADA") break;
                     continue;
                 }
 
@@ -161,12 +187,19 @@ public sealed class ProcesamientoAutonomoService(
                     actual.TextoPresentacion = resultado.TextoPresentacion;
                     actual.Estado = resultado.RequiereAprobacionCv || !resultado.CvId.HasValue
                         ? EstadoPreparacionPostulacion.PendienteAprobacionCv
-                        : EstadoPreparacionPostulacion.PendienteAprobacion;
+                        : config.Modo == "Automatica" ? EstadoPreparacionPostulacion.Enviando
+                            : EstadoPreparacionPostulacion.PendienteAprobacion;
                     actual.FechaActualizacion = DateTime.UtcNow;
                     // Sin aprobar cambios sobre el CV, jamas se envia.
                     if (actual.Estado == EstadoPreparacionPostulacion.PendienteAprobacionCv)
                     {
-                        await registro.GuardarPreparacionAsync(actual, ct);
+                        if (!await registro.GuardarPropuestaConCupoAsync(actual, config.LimiteDiario, inicio, fin, ct))
+                        {
+                            actual.Estado = EstadoPreparacionPostulacion.Fallida;
+                            actual.UltimoError = "Límite diario alcanzado durante la preparación.";
+                            await registro.GuardarPreparacionAsync(actual, ct);
+                            break;
+                        }
                         await RegistrarSinBloquear(usuarioId, oferta.Id, actual.Id, "RequiereCv", null, ct);
                         completadas++;
                         break;
@@ -174,9 +207,8 @@ public sealed class ProcesamientoAutonomoService(
                     if (config.Modo == "Asistida")
                     {
                         // Propuesta terminada: consume un cupo del dia, IA libre.
-                        await registro.GuardarPreparacionAsync(actual, ct);
-                        var registrado = await registro.ReservarCupoPropuestaAsync(
-                            actual.Id, usuarioId, config.LimiteDiario, inicio, fin, ct);
+                        var registrado = await registro.GuardarPropuestaConCupoAsync(
+                            actual, config.LimiteDiario, inicio, fin, ct);
                         if (!registrado)
                         {
                             actual.Estado = EstadoPreparacionPostulacion.Fallida;
@@ -194,12 +226,17 @@ public sealed class ProcesamientoAutonomoService(
                     if (vigente is not null)
                         (inicio, fin) = DiaLocalUtc(DateTime.UtcNow, vigente.ZonaHoraria);
                     if (vigente is null || vigente.Modo != "Automatica" ||
-                        vigente.LimiteDiario is < 1 or > 10 ||
+                        vigente.LimiteDiario is < 1 or > 15 ||
                         vigente.CompatibilidadMinima is < 0 or > 100 ||
                         await registro.CupoConsumidoAsync(usuarioId, inicio, fin, ct) >= vigente.LimiteDiario)
                     {
+                        actual.Estado = EstadoPreparacionPostulacion.PendienteAprobacion;
                         actual.UltimoError = "El modo, la configuracion o el cupo cambio antes del envio.";
-                        await registro.GuardarPreparacionAsync(actual, ct);
+                        if (!await registro.GuardarPropuestaConCupoAsync(actual, (vigente ?? config).LimiteDiario, inicio, fin, ct))
+                        {
+                            await RegistrarSinBloquear(usuarioId, oferta.Id, actual.Id, "Fallida", actual.UltimoError, ct);
+                            break;
+                        }
                         await RegistrarSinBloquear(usuarioId, oferta.Id, actual.Id, "PendienteRevision",
                             actual.UltimoError, ct);
                         break;
@@ -207,17 +244,18 @@ public sealed class ProcesamientoAutonomoService(
                     // Una preferencia, exclusion o puntuacion puede cambiar mientras la IA prepara.
                     // En tal caso, se conserva el borrador y NO se envia automaticamente.
                     var ofertaVigente = await registro.ObtenerOfertaAsync(oferta.Id, ct);
-                    var rankingVigente = await ordenamiento.ListarCandidatosInternosAsync(usuarioId,
-                        vigente.CompatibilidadMinima, ct);
-                    var candidatoVigente = rankingVigente.FirstOrDefault(x => x.EmpleoId == oferta.Id);
                     if (ofertaVigente is null ||
                         !Elegible(ofertaVigente, vigente.Preferencias, actual.FuenteOferta, DateTime.UtcNow) ||
-                        candidatoVigente is null ||
-                        (actual.FuenteOferta != PreparacionPostulacion.FuenteRecomendaciones &&
-                         candidatoVigente.FuenteOferta != PreparacionPostulacion.FuentePendientes))
+                        !await ordenamiento.SigueSeleccionableAsync(usuarioId, oferta.Id, actual.FuenteOferta,
+                            vigente.CompatibilidadMinima, ct))
                     {
+                        actual.Estado = EstadoPreparacionPostulacion.PendienteAprobacion;
                         actual.UltimoError = "La oferta, compatibilidad o preferencias ya no cumplen los criterios del usuario.";
-                        await registro.GuardarPreparacionAsync(actual, ct);
+                        if (!await registro.GuardarPropuestaConCupoAsync(actual, (vigente ?? config).LimiteDiario, inicio, fin, ct))
+                        {
+                            await RegistrarSinBloquear(usuarioId, oferta.Id, actual.Id, "Fallida", actual.UltimoError, ct);
+                            break;
+                        }
                         await RegistrarSinBloquear(usuarioId, oferta.Id, actual.Id, "PendienteRevision",
                             actual.UltimoError, ct);
                         break;
@@ -276,7 +314,7 @@ public sealed class ProcesamientoAutonomoService(
                     descartes.GetValueOrDefault("OFERTA_DESCARTADA") > 0)
                     razones.Add("ofertas no disponibles o excluidas");
                 var mensaje = candidatos.Count == 0
-                    ? $"Sin pendientes elegibles ni recomendaciones disponibles desde {minimoRecomendaciones}%."
+                    ? $"Sin ofertas nuevas elegibles. Las recomendaciones requieren {minimoRecomendaciones}% o más y no estar excluidas."
                     : razones.Count > 0 ? "Sin nuevas postulaciones: " + string.Join(", ", razones) + "."
                     : "Las ofertas evaluadas no están disponibles para una nueva preparación.";
                 await Informar(usuarioId, "SinCandidatos", mensaje, candidatos.Count, ct);

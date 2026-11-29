@@ -81,7 +81,7 @@ public sealed class PreparacionesService(
     }
 
     public async Task<PreparacionPostulacion?> CancelarAsync(
-        Guid id, Guid usuarioId, CancellationToken ct = default)
+        Guid id, Guid usuarioId, CancellationToken ct = default, bool quitarPendiente = false, bool excluirOferta = false)
     {
         if (id == Guid.Empty || usuarioId == Guid.Empty)
             throw PostulacionException.DatosInvalidos();
@@ -108,7 +108,7 @@ public sealed class PreparacionesService(
         }
         preparacion.FechaActualizacion = DateTime.UtcNow;
         preparacion.VersionEdicion++;
-        await repository.GuardarCancelacionAsync(preparacion, ct);
+        await repository.GuardarCancelacionAsync(preparacion, quitarPendiente, excluirOferta, ct);
         return preparacion;
     }
 }

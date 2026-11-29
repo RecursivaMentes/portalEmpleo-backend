@@ -82,6 +82,9 @@ public sealed class PostulacionException : Exception
         new("SESION_NO_VALIDA", "La sesion no permite validar los datos externos.");
     public static PostulacionException OrdenamientoNoDisponible(Exception? ex = null) =>
         new("ORDENAMIENTO_NO_DISPONIBLE", "No se pudo consultar el ordenamiento de postulaciones.", ex);
+    public static PostulacionException OfertaEnEspera() =>
+        new("OFERTA_EN_ESPERA", "Esta oferta tiene una espera temporal antes de volver a seleccionarse automáticamente.");
+
     public static PostulacionException LimiteDiarioAlcanzado() =>
         new("LIMITE_DIARIO_ALCANZADO", "Se alcanzó el límite diario de preparaciones o envíos autónomos.");
     public static PostulacionException EstadoInvalido() =>

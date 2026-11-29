@@ -26,6 +26,7 @@ public sealed record InicioCambioUsuario(bool Permitido, Guid? OperacionId,
 
 public interface IConsultasProcesamientoInterno
 {
+    Task<List<Guid>> UsuariosLegadosHabilitadosAsync(CancellationToken ct = default) => Task.FromResult(new List<Guid>());
     Task<ConfiguracionProcesamiento?> ConfiguracionAsync(Guid usuarioId, CancellationToken ct = default);
     Task<ValidacionPerfilLaboralResultado?> ValidarPerfilAsync(Guid usuarioId, CancellationToken ct = default);
     Task<bool> ValidarCvAsync(Guid usuarioId, Guid cvId, CancellationToken ct = default);
@@ -34,6 +35,11 @@ public interface IConsultasProcesamientoInterno
 public interface IDatosExternosOrdenamientoInterno
 {
     Task<DatosExternosOrdenamiento> ObtenerInternoAsync(Guid usuarioId, CancellationToken ct = default);
+    async Task<DatosExternosOrdenamiento> ObtenerPuntajesPendientesAsync(Guid usuarioId, List<Guid> ids, CancellationToken ct = default)
+    {
+        var datos = await ObtenerInternoAsync(usuarioId, ct);
+        return datos with { Compatibilidades = datos.Compatibilidades.Where(x => ids.Contains(x.Key)).ToDictionary(x => x.Key, x => x.Value) };
+    }
     async Task<DatosExternosOrdenamiento> ObtenerInternoAsync(Guid usuarioId, int compatibilidadMinima,
         CancellationToken ct = default)
     {
@@ -71,6 +77,7 @@ public interface IRegistroProcesamientoAutonomo
     Task<List<Guid>> UsuariosConPendientesAsync(CancellationToken ct = default);
     Task<List<Guid>> UsuariosHabilitadosAsync(CancellationToken ct = default) =>
         UsuariosConPendientesAsync(ct);
+    Task<List<Guid>> UsuariosSinConfiguracionAsync(List<Guid> ids, CancellationToken ct = default) => Task.FromResult(ids);
     // Implementación predeterminada para no romper los adaptadores existentes.
     Task RegistrarFalloUsuarioAsync(Guid usuarioId, Exception error, CancellationToken ct = default) => Task.CompletedTask;
     Task RegistrarCantidadUsuariosAsync(int cantidad, CancellationToken ct = default) => Task.CompletedTask;
@@ -83,6 +90,12 @@ public interface IRegistroProcesamientoAutonomo
     Task GuardarPreparacionAsync(PreparacionPostulacion preparacion, CancellationToken ct = default);
     Task RegistrarIntentoAsync(IntentoProcesamientoAutonomo intento, CancellationToken ct = default);
     Task<int> RecuperarInterrumpidasAsync(DateTime limiteUtc, CancellationToken ct = default);
+    async Task<bool> GuardarPropuestaConCupoAsync(PreparacionPostulacion preparacion, int limite,
+        DateTime inicioUtc, DateTime finUtc, CancellationToken ct = default)
+    {
+        await GuardarPreparacionAsync(preparacion, ct);
+        return await ReservarCupoPropuestaAsync(preparacion.Id, preparacion.UsuarioId, limite, inicioUtc, finUtc, ct);
+    }
     Task<bool> ReservarCupoPropuestaAsync(Guid preparacionId, Guid usuarioId, int limite,
         DateTime inicioUtc, DateTime finUtc, CancellationToken ct = default) =>
         throw new NotSupportedException("El registro no implementa reserva de cupo.");

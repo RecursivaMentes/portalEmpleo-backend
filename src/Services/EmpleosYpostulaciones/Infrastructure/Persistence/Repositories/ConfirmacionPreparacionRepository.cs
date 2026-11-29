@@ -59,7 +59,8 @@ public sealed class ConfirmacionPreparacionRepository(AppDbContext db) : IConfir
             var prep = await db.PreparacionesPostulacion
                 .FromSqlInterpolated($"SELECT * FROM preparaciones_postulacion WHERE \"Id\" = {preparacionId} AND \"UsuarioId\" = {usuarioId} FOR UPDATE")
                 .SingleOrDefaultAsync(ct);
-            if (prep is null || prep.Estado != EstadoPreparacionPostulacion.PendienteAprobacion ||
+            if (prep is null || (prep.Estado != EstadoPreparacionPostulacion.PendienteAprobacion &&
+                !(automatico && prep.Estado == EstadoPreparacionPostulacion.Enviando)) ||
                 prep.VersionEdicion != versionValidada || prep.CambiosPendientes ||
                 prep.CvId != postulacion.CvId || prep.TextoPresentacion != postulacion.TextoPresentacion ||
                 prep.EmpleoId != postulacion.EmpleoId || postulacion.UsuarioId != usuarioId)
@@ -94,9 +95,11 @@ public sealed class ConfirmacionPreparacionRepository(AppDbContext db) : IConfir
             {
                 var gastados = await db.PreparacionesPostulacion.AsNoTracking().CountAsync(x =>
                     x.UsuarioId == usuarioId && x.Origen == OrigenPreparacionPostulacion.IniciativaIA &&
-                    x.ContabilizadaEnCupo && x.FechaContabilizacionUtc >= cupo.InicioUtc &&
+                    x.ContabilizadaEnCupo && x.Estado != EstadoPreparacionPostulacion.Cancelada &&
+            x.Estado != EstadoPreparacionPostulacion.CancelacionSolicitada &&
+            x.Estado != EstadoPreparacionPostulacion.Fallida && x.FechaContabilizacionUtc >= cupo.InicioUtc &&
                     x.FechaContabilizacionUtc < cupo.FinUtc, ct);
-                if (cupo.Limite is < 1 or > 10 || gastados >= cupo.Limite)
+                if (cupo.Limite is < 1 or > 15 || gastados >= cupo.Limite)
                     throw PostulacionException.LimiteDiarioAlcanzado();
             }
             // Una transaccion: enviar, cerrar preparacion y quitar de pendientes.

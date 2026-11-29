@@ -17,6 +17,14 @@ public sealed class ConsultasInternasPostulacionesController(
         AutenticacionInterna.Autorizar(Request, opciones, "EmpleosYpostulaciones") ||
         AutenticacionInterna.Autorizar(Request, opciones, "Recomendaciones");
 
+    [HttpGet("/internal/usuarios/postulaciones/habilitadas")]
+    public async Task<IActionResult> ListarAgenteLegado(
+        [FromServices] Application.Auth.IUsuarioRepository usuarios, CancellationToken ct)
+    {
+        if (!AutenticacionInterna.Autorizar(Request, opciones, "EmpleosYpostulaciones")) return Unauthorized();
+        return Ok(await usuarios.ListarIdsAgenteLegadoAsync(ct));
+    }
+
     [HttpGet("perfil-laboral")]
     public async Task<IActionResult> ObtenerPerfil(Guid usuarioId, CancellationToken ct)
     {

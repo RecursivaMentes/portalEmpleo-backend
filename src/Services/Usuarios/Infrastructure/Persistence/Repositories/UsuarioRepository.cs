@@ -29,6 +29,12 @@ public class UsuarioRepository(AppDbContext db) : IUsuarioRepository
                 cancellationToken);
     }
 
+    public Task<List<Guid>> ListarIdsAgenteLegadoAsync(CancellationToken ct = default) =>
+        db.Database.SqlQueryRaw<Guid>("""
+            SELECT "Id" AS "Value" FROM usuarios
+            WHERE "Estado" = TRUE AND "PreferenciasJson"->'postulacionesInteligentes'->>'modo' IN ('Automatica', 'Asistida')
+            """).ToListAsync(ct);
+
     public async Task AddAsync(
         Usuario usuario,
         CancellationToken cancellationToken = default)

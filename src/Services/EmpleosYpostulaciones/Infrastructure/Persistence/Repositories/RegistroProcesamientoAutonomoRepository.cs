@@ -53,12 +53,50 @@ public sealed class RegistroProcesamientoAutonomoRepository(AppDbContext db,
                 .Select(p => p.UsuarioId))
             .OrderBy(x => x).ToListAsync(ct);
 
+    public async Task<List<Guid>> UsuariosSinConfiguracionAsync(List<Guid> ids, CancellationToken ct = default)
+    {
+        if (ids.Count == 0) return [];
+        var existentes = await db.ConfiguracionesOperativas.AsNoTracking().Where(x => ids.Contains(x.UsuarioId))
+            .Select(x => x.UsuarioId).ToListAsync(ct);
+        return ids.Except(existentes).ToList();
+    }
+
     public Task<int> CupoConsumidoAsync(Guid usuarioId, DateTime inicioUtc, DateTime finUtc,
         CancellationToken ct = default) =>
         db.PreparacionesPostulacion.AsNoTracking().CountAsync(x =>
             x.UsuarioId == usuarioId && x.Origen == OrigenPreparacionPostulacion.IniciativaIA &&
-            x.ContabilizadaEnCupo && x.FechaContabilizacionUtc >= inicioUtc &&
+            x.ContabilizadaEnCupo && x.Estado != EstadoPreparacionPostulacion.Cancelada &&
+            x.Estado != EstadoPreparacionPostulacion.CancelacionSolicitada &&
+            x.Estado != EstadoPreparacionPostulacion.Fallida && x.FechaContabilizacionUtc >= inicioUtc &&
             x.FechaContabilizacionUtc < finUtc, ct);
+
+    public async Task<bool> GuardarPropuestaConCupoAsync(PreparacionPostulacion preparacion, int limite,
+        DateTime inicioUtc, DateTime finUtc, CancellationToken ct = default)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await BloqueoCupoPostulacion.TomarAsync(db, preparacion.UsuarioId, ct);
+        var vigente = await db.ConfiguracionesOperativas.AsNoTracking().FirstOrDefaultAsync(x => x.UsuarioId == preparacion.UsuarioId, ct);
+        if (vigente is not null)
+        {
+            limite = vigente.LimiteDiario;
+            (inicioUtc, finUtc) = ProcesamientoAutonomoService.DiaLocalUtc(DateTime.UtcNow, vigente.ZonaHoraria);
+        }
+        var permitido = preparacion.ContabilizadaEnCupo || (vigente is not null && limite is >= 1 and <= 15 &&
+            await CupoConsumidoAsync(preparacion.UsuarioId, inicioUtc, finUtc, ct) < limite);
+        if (permitido && !preparacion.ContabilizadaEnCupo)
+        {
+            preparacion.ContabilizadaEnCupo = true;
+            preparacion.FechaContabilizacionUtc = DateTime.UtcNow;
+        }
+        if (!permitido)
+        {
+            preparacion.Estado = EstadoPreparacionPostulacion.Fallida;
+            preparacion.UltimoError = "Límite diario alcanzado durante la preparación.";
+        }
+        await GuardarPreparacionAsync(preparacion, ct);
+        await tx.CommitAsync(ct);
+        return permitido;
+    }
 
     public async Task<bool> ReservarCupoPropuestaAsync(Guid preparacionId, Guid usuarioId,
         int limite, DateTime inicioUtc, DateTime finUtc, CancellationToken ct = default)
@@ -67,14 +105,16 @@ public sealed class RegistroProcesamientoAutonomoRepository(AppDbContext db,
         await BloqueoCupoPostulacion.TomarAsync(db, usuarioId, ct);
         var prep = await db.PreparacionesPostulacion.FirstOrDefaultAsync(x =>
             x.Id == preparacionId && x.UsuarioId == usuarioId, ct);
-        if (prep is null || prep.Estado != EstadoPreparacionPostulacion.PendienteAprobacion)
+        if (prep is null || prep.Estado is not (EstadoPreparacionPostulacion.PendienteAprobacion or EstadoPreparacionPostulacion.PendienteAprobacionCv))
             return false;
         if (prep.ContabilizadaEnCupo) return true;
         var cantidad = await db.PreparacionesPostulacion.AsNoTracking().CountAsync(x =>
             x.UsuarioId == usuarioId && x.Origen == OrigenPreparacionPostulacion.IniciativaIA &&
-            x.ContabilizadaEnCupo && x.FechaContabilizacionUtc >= inicioUtc &&
+            x.ContabilizadaEnCupo && x.Estado != EstadoPreparacionPostulacion.Cancelada &&
+            x.Estado != EstadoPreparacionPostulacion.CancelacionSolicitada &&
+            x.Estado != EstadoPreparacionPostulacion.Fallida && x.FechaContabilizacionUtc >= inicioUtc &&
             x.FechaContabilizacionUtc < finUtc, ct);
-        if (limite is < 1 or > 10 || cantidad >= limite) return false;
+        if (limite is < 1 or > 15 || cantidad >= limite) return false;
         prep.ContabilizadaEnCupo = true;
         prep.FechaContabilizacionUtc = DateTime.UtcNow;
         prep.VersionEdicion++;
@@ -88,7 +128,7 @@ public sealed class RegistroProcesamientoAutonomoRepository(AppDbContext db,
         CancellationToken ct = default) =>
         db.IntentosPostulacionIA.AsNoTracking().CountAsync(x =>
             x.UsuarioId == usuarioId && x.EmpleoId == empleoId && x.FechaUtc >= desdeUtc &&
-            x.Resultado != "Completada" && x.Resultado != "PropuestaLista", ct);
+            x.Resultado == "Fallida", ct);
 
     public Task<Empleo?> ObtenerOfertaAsync(Guid empleoId, CancellationToken ct = default) =>
         db.Empleos.AsNoTracking().FirstOrDefaultAsync(x => x.Id == empleoId, ct);
@@ -151,6 +191,12 @@ public sealed class RegistroProcesamientoAutonomoRepository(AppDbContext db,
                 "Ejecucion interrumpida sin confirmacion").SetProperty(y => y.VersionEdicion, y => y.VersionEdicion + 1)
                 .SetProperty(y => y.FechaActualizacion,
                 DateTime.UtcNow), ct);
-        return canceladas + fallidas;
+        var envios = await db.PreparacionesPostulacion
+            .Where(x => x.Estado == EstadoPreparacionPostulacion.Enviando && x.FechaActualizacion < limiteUtc && x.PostulacionId == null)
+            .ExecuteUpdateAsync(x => x.SetProperty(y => y.Estado, EstadoPreparacionPostulacion.PendienteAprobacion)
+                .SetProperty(y => y.UltimoError, "Envío interrumpido: revisá la preparación antes de confirmar.")
+                .SetProperty(y => y.VersionEdicion, y => y.VersionEdicion + 1)
+                .SetProperty(y => y.FechaActualizacion, DateTime.UtcNow), ct);
+        return canceladas + fallidas + envios;
     }
 }

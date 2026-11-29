@@ -34,6 +34,14 @@ public sealed class ConsultasAutonomasHttpClient(IHttpClientFactory fabrica, ICo
         return respuesta;
     }
 
+    public async Task<List<Guid>> UsuariosLegadosHabilitadosAsync(CancellationToken ct = default)
+    {
+        using var respuesta = await ConsultarAsync("UsuariosOrdenPendientes", "/internal/usuarios/postulaciones/habilitadas", ct);
+        respuesta.EnsureSuccessStatusCode();
+        return await respuesta.Content.ReadFromJsonAsync<List<Guid>>(cancellationToken: ct)
+            ?? throw new System.Text.Json.JsonException("Lista interna de usuarios vacía.");
+    }
+
     public async Task<ConfiguracionProcesamiento?> ConfiguracionAsync(Guid usuarioId,
         CancellationToken ct = default)
     {
@@ -73,15 +81,27 @@ public sealed class ConsultasAutonomasHttpClient(IHttpClientFactory fabrica, ICo
     public Task<DatosExternosOrdenamiento> ObtenerInternoAsync(Guid usuarioId, int compatibilidadMinima,
         CancellationToken ct = default) => ObtenerInternoAsync(usuarioId, (int?)compatibilidadMinima, ct);
 
+    public Task<DatosExternosOrdenamiento> ObtenerPuntajesPendientesAsync(Guid usuarioId, List<Guid> ids, CancellationToken ct = default) =>
+        ObtenerInternoAsync(usuarioId, null, ct, ids);
+
     private async Task<DatosExternosOrdenamiento> ObtenerInternoAsync(Guid usuarioId, int? compatibilidadMinima,
-        CancellationToken ct)
+        CancellationToken ct, List<Guid>? ids = null)
     {
         var configuracion = await ConfiguracionAsync(usuarioId, ct)
             ?? throw new InvalidOperationException("Cuenta no disponible para ordenamiento interno.");
         var ruta = $"/internal/recomendaciones/usuarios/{usuarioId}/analizar";
         if (compatibilidadMinima.HasValue)
             ruta += $"?compatibilidadMinima={compatibilidadMinima.Value}";
-        using var respuesta = await ConsultarAsync("RecomendacionesOrdenPendientes", ruta, ct);
+        using var solicitudPendientes = ids is null ? null : CrearSolicitud(
+            $"/internal/recomendaciones/usuarios/{usuarioId}/analizar-pendientes", opciones);
+        if (solicitudPendientes is not null)
+        {
+            solicitudPendientes.Method = HttpMethod.Post;
+            solicitudPendientes.Content = JsonContent.Create(ids);
+        }
+        using var respuesta = solicitudPendientes is null
+            ? await ConsultarAsync("RecomendacionesOrdenPendientes", ruta, ct)
+            : await fabrica.CreateClient("RecomendacionesOrdenPendientes").SendAsync(solicitudPendientes, ct);
         // Un 404 no es una lista de recomendaciones vacia. Puede indicar que
         // el perfil interno o la ruta no estan disponibles.
         try { respuesta.EnsureSuccessStatusCode(); }

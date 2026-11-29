@@ -9,6 +9,7 @@ public interface IUsuarioRepository
         CancellationToken cancellationToken = default);
 
     Task<Usuario?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
+    Task<List<Guid>> ListarIdsAgenteLegadoAsync(CancellationToken ct = default) => Task.FromResult(new List<Guid>());
 
     Task AddAsync(Usuario usuario, CancellationToken cancellationToken = default);
 

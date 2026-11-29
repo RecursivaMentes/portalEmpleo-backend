@@ -33,6 +33,13 @@ public sealed class PendientesService(
         return pendiente;
     }
 
+    public Task<bool> GuardarOrdenManualAsync(Guid usuarioId, IReadOnlyList<Guid> ids, CancellationToken ct = default)
+    {
+        if (usuarioId == Guid.Empty || ids is null || ids.Any(x => x == Guid.Empty) || ids.Distinct().Count() != ids.Count)
+            throw PostulacionException.DatosInvalidos();
+        return repository.GuardarOrdenManualAsync(usuarioId, ids, ct);
+    }
+
     public Task<List<Guid>> ListarDescartadasAsync(Guid usuarioId, CancellationToken ct = default)
     {
         if (usuarioId == Guid.Empty) throw PostulacionException.DatosInvalidos();

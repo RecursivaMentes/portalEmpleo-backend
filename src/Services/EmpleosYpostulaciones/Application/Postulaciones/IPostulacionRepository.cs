@@ -3,8 +3,13 @@ using Domain.Enums;
 
 namespace Application.Postulaciones;
 
+public sealed record EstadoOfertaPostulacion(Guid Id, Guid EmpleoId, EstadoPostulacion Estado);
+
 public interface IPostulacionRepository
 {
+    async Task<List<EstadoOfertaPostulacion>> ListarEstadosVigentesAsync(Guid usuarioId, CancellationToken ct = default) =>
+        (await ObtenerPorUsuarioAsync(usuarioId, ct)).Where(x => x.Estado != EstadoPostulacion.Retirada)
+            .Select(x => new EstadoOfertaPostulacion(x.Id, x.EmpleoId, x.Estado)).ToList();
     Task<Empleo?> ObtenerEmpleoAsync(
         Guid empleoId,
         CancellationToken cancellationToken = default);

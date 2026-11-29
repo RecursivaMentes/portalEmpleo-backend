@@ -14,7 +14,7 @@ public sealed class PendientesYPreparacionesRepository(AppDbContext db) : IPendi
             .Where(p => p.UsuarioId == usuarioId)
             .Join(db.Empleos.AsNoTracking(), p => p.EmpleoId, e => e.Id,
                 (p, e) => new OfertaPendienteDatos(p.UsuarioId, p.EmpleoId, p.FechaAgregado,
-                    e.Titulo, e.FechaCierre, e.Ubicacion, e.Modalidad, e.TipoContrato, e.SalarioMin, e.Estado))
+                    e.Titulo, e.FechaCierre, e.Ubicacion, e.Modalidad, e.TipoContrato, e.SalarioMin, e.Estado, p.PosicionManual))
             .ToListAsync(ct);
 
     public Task<EmpleoPendiente?> ObtenerPendienteAsync(Guid usuarioId, Guid empleoId, CancellationToken ct = default) =>
@@ -30,6 +30,7 @@ public sealed class PendientesYPreparacionesRepository(AppDbContext db) : IPendi
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         try
         {
+            await BloqueoCupoPostulacion.TomarAsync(db, pendiente.UsuarioId, ct);
             await BloqueoOfertaUsuario.TomarAsync(db, pendiente.UsuarioId, pendiente.EmpleoId, ct);
             var oferta = await db.Empleos.FromSqlInterpolated(
                 $"SELECT * FROM empleos WHERE \"Id\" = {pendiente.EmpleoId} FOR UPDATE")
@@ -47,6 +48,10 @@ public sealed class PendientesYPreparacionesRepository(AppDbContext db) : IPendi
             // Guardar expresamente una oferta vuelve a habilitarla para la IA.
             await db.OfertasDescartadas.Where(x => x.UsuarioId == pendiente.UsuarioId &&
                 x.EmpleoId == pendiente.EmpleoId).ExecuteDeleteAsync(ct);
+            // Una nueva selección expresa del usuario deja sin efecto las esperas anteriores.
+            await db.PreparacionesPostulacion.Where(x => x.UsuarioId == pendiente.UsuarioId &&
+                x.EmpleoId == pendiente.EmpleoId && x.ReintentarDesdeUtc != null)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.ReintentarDesdeUtc, (DateTime?)null), ct);
             db.EmpleosPendientes.Add(pendiente);
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
@@ -84,6 +89,30 @@ public sealed class PendientesYPreparacionesRepository(AppDbContext db) : IPendi
             await db.SaveChangesAsync(ct);
         }
         await tx.CommitAsync(ct);
+    }
+
+    public async Task<bool> GuardarOrdenManualAsync(Guid usuarioId, IReadOnlyList<Guid> ids, CancellationToken ct = default)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await BloqueoCupoPostulacion.TomarAsync(db, usuarioId, ct);
+        if (!await db.ConfiguracionesOperativas.AsNoTracking().AnyAsync(x =>
+            x.UsuarioId == usuarioId && x.OrdenPendientes == "Manual", ct)) return false;
+        var guardadas = await db.EmpleosPendientes.Where(x => x.UsuarioId == usuarioId).ToListAsync(ct);
+        if (guardadas.Count != ids.Count || !guardadas.Select(x => x.EmpleoId).ToHashSet().SetEquals(ids)) return false;
+        var porId = guardadas.ToDictionary(x => x.EmpleoId);
+        for (var i = 0; i < ids.Count; i++) porId[ids[i]].PosicionManual = i + 1;
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return true;
+    }
+
+    public async Task<Dictionary<Guid, DateTime>> ListarOfertasEnEsperaAsync(Guid usuarioId, CancellationToken ct = default)
+    {
+        var ahora = DateTime.UtcNow;
+        return await db.PreparacionesPostulacion.AsNoTracking().Where(x => x.UsuarioId == usuarioId &&
+            x.ReintentarDesdeUtc.HasValue && x.ReintentarDesdeUtc.Value > ahora)
+            .GroupBy(x => x.EmpleoId).Select(g => new { EmpleoId = g.Key, Fecha = g.Max(x => x.ReintentarDesdeUtc)!.Value })
+            .ToDictionaryAsync(x => x.EmpleoId, x => x.Fecha, ct);
     }
 
     public Task<List<Guid>> ListarDescartadasAsync(Guid usuarioId, CancellationToken ct = default) =>
@@ -127,6 +156,12 @@ public sealed class PendientesYPreparacionesRepository(AppDbContext db) : IPendi
     public Task<PreparacionPostulacion?> ObtenerUltimaPreparacionAsync(Guid usuarioId, CancellationToken ct = default) =>
         db.PreparacionesPostulacion.AsNoTracking().Where(x => x.UsuarioId == usuarioId)
             .OrderByDescending(x => x.FechaActualizacion).ThenByDescending(x => x.Id).FirstOrDefaultAsync(ct);
+
+    public Task<List<EstadoOfertaPreparacion>> ListarTrabajosVigentesAsync(Guid usuarioId, CancellationToken ct = default) =>
+        db.PreparacionesPostulacion.AsNoTracking().Where(x => x.UsuarioId == usuarioId &&
+            x.Estado != EstadoPreparacionPostulacion.Enviada && x.Estado != EstadoPreparacionPostulacion.Cancelada &&
+            x.Estado != EstadoPreparacionPostulacion.Fallida)
+            .Select(x => new EstadoOfertaPreparacion(x.Id, x.EmpleoId, x.Estado)).ToListAsync(ct);
 
     public Task<List<PreparacionPostulacion>> ListarPreparacionesAsync(Guid usuarioId, CancellationToken ct = default) =>
         db.PreparacionesPostulacion.AsNoTracking().Where(x => x.UsuarioId == usuarioId)
@@ -199,6 +234,9 @@ public sealed class PendientesYPreparacionesRepository(AppDbContext db) : IPendi
                 if (await db.OfertasDescartadas.AsNoTracking().AnyAsync(x =>
                     x.UsuarioId == preparacion.UsuarioId && x.EmpleoId == preparacion.EmpleoId, ct))
                     throw PostulacionException.OfertaDescartada();
+                if (await db.PreparacionesPostulacion.AsNoTracking().AnyAsync(x => x.UsuarioId == preparacion.UsuarioId &&
+                    x.EmpleoId == preparacion.EmpleoId && x.ReintentarDesdeUtc > DateTime.UtcNow, ct))
+                    throw PostulacionException.OfertaEnEspera();
                 if (preparacion.FuenteOferta != PreparacionPostulacion.FuenteRecomendaciones &&
                     !await db.EmpleosPendientes.AsNoTracking().AnyAsync(p =>
                         p.UsuarioId == preparacion.UsuarioId && p.EmpleoId == preparacion.EmpleoId, ct))
@@ -242,7 +280,13 @@ public sealed class PendientesYPreparacionesRepository(AppDbContext db) : IPendi
         }
     }
 
-    public async Task GuardarCancelacionAsync(PreparacionPostulacion propuesta, CancellationToken ct = default)
+    public Task GuardarCancelacionAsync(PreparacionPostulacion propuesta, CancellationToken ct = default) =>
+        GuardarCancelacionAsync(propuesta, false, ct);
+
+    public Task GuardarCancelacionAsync(PreparacionPostulacion propuesta, bool quitarPendiente, CancellationToken ct = default) =>
+        GuardarCancelacionAsync(propuesta, quitarPendiente, false, ct);
+
+    public async Task GuardarCancelacionAsync(PreparacionPostulacion propuesta, bool quitarPendiente, bool excluirOferta, CancellationToken ct = default)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await BloqueoCupoPostulacion.TomarAsync(db, propuesta.UsuarioId, ct);
@@ -262,6 +306,26 @@ public sealed class PendientesYPreparacionesRepository(AppDbContext db) : IPendi
             (actual.Estado is EstadoPreparacionPostulacion.PendienteAprobacion or EstadoPreparacionPostulacion.PendienteAprobacionCv));
         if (!permitido) throw PostulacionException.PreparacionNoCancelable();
         actual.Estado = destino;
+        // Una cancelación aceptada libera la reserva; se conserva la auditoría de la preparación.
+        actual.ContabilizadaEnCupo = false;
+        actual.FechaContabilizacionUtc = null;
+        var pendiente = await db.EmpleosPendientes.FirstOrDefaultAsync(x =>
+            x.UsuarioId == propuesta.UsuarioId && x.EmpleoId == propuesta.EmpleoId, ct);
+        // Quitar de pendientes no impone ninguna espera. Conservar, o cancelar
+        // una propuesta de recomendaciones, sí impone 24 horas a la selección autónoma.
+        var espera = !quitarPendiente && !excluirOferta && (pendiente is not null ||
+            actual.FuenteOferta == PreparacionPostulacion.FuenteRecomendaciones);
+        if (quitarPendiente || excluirOferta)
+        {
+            if (pendiente is not null) db.EmpleosPendientes.Remove(pendiente);
+            await db.PreparacionesPostulacion.Where(x => x.UsuarioId == propuesta.UsuarioId &&
+                x.EmpleoId == propuesta.EmpleoId && x.Id != actual.Id && x.ReintentarDesdeUtc != null)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.ReintentarDesdeUtc, (DateTime?)null), ct);
+        }
+        actual.ReintentarDesdeUtc = espera ? DateTime.UtcNow.AddHours(24) : null;
+        if (excluirOferta && !await db.OfertasDescartadas.AnyAsync(x =>
+            x.UsuarioId == propuesta.UsuarioId && x.EmpleoId == propuesta.EmpleoId, ct))
+            db.OfertasDescartadas.Add(new OfertaDescartada { UsuarioId = propuesta.UsuarioId, EmpleoId = propuesta.EmpleoId });
         actual.VersionEdicion++;
         actual.FechaActualizacion = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);

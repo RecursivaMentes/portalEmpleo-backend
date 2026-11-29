@@ -8,21 +8,22 @@ namespace EmpleosYpostulaciones.Api.Services;
 
 public sealed class ProgramadorPostulaciones(
     IServiceScopeFactory fabrica, IConfiguration configuracion,
-    ILogger<ProgramadorPostulaciones> logger) : BackgroundService
+    ILogger<ProgramadorPostulaciones> logger, DiagnosticoAgentePostulaciones diagnostico) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // La reconciliacion de aprobaciones de CV SIEMPRE funciona. El envio
         // autonomo permanece sujeto a su propia configuracion.
-        var minutos = Math.Clamp(configuracion.GetValue<int?>("PostulacionesIA:IntervaloMinutos") ?? 2, 1, 60);
+        var minutos = Math.Clamp(configuracion.GetValue<int?>("PostulacionesIA:IntervaloMinutos") ?? 1, 1, 60);
         logger.LogInformation("Postulaciones IA: integración Chatbot={Integracion}, ciclo autónomo={Procesamiento}, intervalo={Minutos} min.",
             configuracion.GetValue<bool>("PostulacionesIA:IntegracionChatbotHabilitada"),
             configuracion.GetValue<bool>("PostulacionesIA:ProcesamientoHabilitado"), minutos);
         var segundos = Math.Clamp(configuracion.GetValue<int?>("PostulacionesIA:IntervaloSegundos") ?? minutos * 60, 10, 3600);
         logger.LogInformation("Intervalo efectivo del agente: {Segundos} segundos.", segundos);
-        using var reloj = new PeriodicTimer(TimeSpan.FromSeconds(segundos));
+        // Esperar un intervalo completo después del trabajo, sin ticks acumulados.
         do
         {
+            diagnostico.ProgramarProximoCiclo(null);
             try
             {
                 using var scope = fabrica.CreateScope();
@@ -60,6 +61,39 @@ public sealed class ProgramadorPostulaciones(
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex) { logger.LogError(ex, "Error al ejecutar ciclo de postulaciones autonomas."); }
         }
-        while (await reloj.WaitForNextTickAsync(stoppingToken));
+        while (await EsperarIntervaloAsync(segundos, stoppingToken));
+    }
+
+    private async Task<bool> EsperarIntervaloAsync(int segundos, CancellationToken ct)
+    {
+        var fecha = DateTime.UtcNow.AddSeconds(segundos);
+        try
+        {
+            while (DateTime.UtcNow < fecha)
+            {
+                var usuario = await diagnostico.EsperarAdelantoAsync(fecha, ct);
+                if (!usuario.HasValue) break;
+                if (!configuracion.GetValue<bool>("PostulacionesIA:ProcesamientoHabilitado") ||
+                    !configuracion.GetValue<bool>("PostulacionesIA:IntegracionChatbotHabilitada")) continue;
+                try
+                {
+                    using var scope = fabrica.CreateScope();
+                    var motor = scope.ServiceProvider.GetRequiredService<ProcesamientoAutonomoService>();
+                    await motor.EjecutarCicloAsync(ct, usuario.Value);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    logger.LogError(ex, "Error en evaluación adelantada de {UsuarioId}.", usuario.Value);
+                }
+                finally
+                {
+                    // No repetir inmediatamente esa cuenta en el ciclo periódico siguiente.
+                    diagnostico.RegistrarAdelanto(usuario.Value, DateTime.UtcNow.AddSeconds(segundos));
+                }
+            }
+            return !ct.IsCancellationRequested;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
+        finally { diagnostico.ProgramarProximoCiclo(null); }
     }
 }

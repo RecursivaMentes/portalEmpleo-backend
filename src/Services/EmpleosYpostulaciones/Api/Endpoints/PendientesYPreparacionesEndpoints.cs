@@ -35,6 +35,14 @@ public static class PendientesYPreparacionesEndpoints
             return Results.Ok(await servicio.ListarAsync(usuarioId, token, ct));
         });
 
+        grupo.MapPut("/pendientes/orden-manual", async ([Microsoft.AspNetCore.Mvc.FromBody] Guid[] empleoIds, ClaimsPrincipal usuario,
+            PendientesService servicio, CancellationToken ct) =>
+        {
+            if (!Guid.TryParse(usuario.FindFirst("sub")?.Value, out var usuarioId)) return Results.Unauthorized();
+            return await servicio.GuardarOrdenManualAsync(usuarioId, empleoIds, ct)
+                ? Results.NoContent() : Results.Conflict(new { mensaje = "La lista o el criterio de orden cambiaron. Actualizá los pendientes e intentá nuevamente." });
+        });
+
         grupo.MapGet("/pendientes/{empleoId:guid}", async (
             Guid empleoId, ClaimsPrincipal usuario, PendientesService servicio, CancellationToken ct) =>
         {
@@ -135,12 +143,46 @@ public static class PendientesYPreparacionesEndpoints
             return resultado is null ? Results.NotFound() : Results.Ok(resultado);
         });
 
+        grupo.MapGet("/estado-ofertas/me", async (ClaimsPrincipal usuario, IPostulacionRepository postulaciones,
+            IPendientesYPreparacionesRepository pendientes, CancellationToken ct) =>
+        {
+            if (!Guid.TryParse(usuario.FindFirst("sub")?.Value, out var usuarioId)) return Results.Unauthorized();
+            // El DbContext es compartido: no ejecutar consultas en paralelo sobre él.
+            var realizadas = await postulaciones.ListarEstadosVigentesAsync(usuarioId, ct);
+            var guardadas = (await pendientes.ListarPendientesAsync(usuarioId, ct)).Select(x => new { x.EmpleoId }).ToList();
+            var descartadas = await pendientes.ListarDescartadasAsync(usuarioId, ct);
+            var trabajos = await pendientes.ListarTrabajosVigentesAsync(usuarioId, ct);
+            return Results.Ok(new { realizadas, guardadas, descartadas, trabajos });
+        });
+
         grupo.MapGet("/preparaciones/me", async (
             ClaimsPrincipal usuario, PreparacionesService servicio, CancellationToken ct) =>
         {
             if (!Guid.TryParse(usuario.FindFirst("sub")?.Value, out var usuarioId))
                 return Results.Unauthorized();
             return Results.Ok(await servicio.ListarAsync(usuarioId, ct));
+        });
+
+        grupo.MapPost("/preparaciones/adelantar", async (ClaimsPrincipal usuario,
+            PreparacionesService servicio, IConsultasProcesamientoInterno consultas,
+            IRegistroProcesamientoAutonomo registro, DiagnosticoAgentePostulaciones diagnostico,
+            IConfiguration configuracion, CancellationToken ct) =>
+        {
+            if (!Guid.TryParse(usuario.FindFirst("sub")?.Value, out var usuarioId)) return Results.Unauthorized();
+            if (!configuracion.GetValue<bool>("PostulacionesIA:ProcesamientoHabilitado") ||
+                !configuracion.GetValue<bool>("PostulacionesIA:IntegracionChatbotHabilitada"))
+                return Results.Conflict(new { mensaje = "El agente autónomo está deshabilitado." });
+            var config = await consultas.ConfiguracionAsync(usuarioId, ct);
+            if (config is null || !ProcesamientoAutonomoService.Permitido(config.Modo))
+                return Results.Conflict(new { mensaje = "Activá el agente desde la configuración." });
+            if (!(await servicio.DisponibilidadAsync(usuarioId, ct)).Disponible)
+                return Results.Conflict(new { mensaje = "Ya hay una preparación en curso." });
+            var (inicio, fin) = ProcesamientoAutonomoService.DiaLocalUtc(DateTime.UtcNow, config.ZonaHoraria);
+            if (await registro.CupoConsumidoAsync(usuarioId, inicio, fin, ct) >= config.LimiteDiario)
+                return Results.Conflict(new { mensaje = "Alcanzaste el límite diario." });
+            if (!diagnostico.SolicitarAdelanto(usuarioId))
+                return Results.Conflict(new { mensaje = "Ya se está evaluando o el próximo ciclo está por comenzar." });
+            return Results.Accepted(value: new { mensaje = "Evaluación adelantada solicitada." });
         });
 
         grupo.MapGet("/preparaciones/activa/me", async (
@@ -159,18 +201,22 @@ public static class PendientesYPreparacionesEndpoints
             return Results.Ok(new
             {
                 disponible,
-                preparacion,
+                preparacion = preparacion is null ? null : new { preparacion.Id, preparacion.EmpleoId,
+                    preparacion.Estado, preparacion.Origen, preparacion.FuenteOferta, preparacion.VersionEdicion,
+                    preparacion.FechaActualizacion, preparacion.PostulacionId },
                 ultimaPreparacion = ultima is null ? null : new { ultima.Id, ultima.EmpleoId, ultima.Estado,
-                    ultima.Origen, ultima.VersionEdicion, ultima.FechaActualizacion, ultima.PostulacionId,
+                    ultima.Origen, ultima.FuenteOferta, ultima.VersionEdicion, ultima.FechaActualizacion, ultima.PostulacionId,
                     titulo = ultimaOferta?.Titulo },
                 ultimoResultado = ultimoResultado is null ? null : new { ultimoResultado.Id, ultimoResultado.Estado,
                     ultimoResultado.PostulacionId, ultimoResultado.EmpleoId, ultimoResultado.FechaActualizacion },
                 evaluacion = diagnostico.Obtener(usuarioId),
+                proximoCicloUtc = diagnostico.ProximoCicloPara(usuarioId),
+                adelantoDisponible = diagnostico.AdelantoDisponible,
                 modo = await registro.ModoOperativoAsync(usuarioId, ct),
                 cupoDiario = await registro.ObtenerCupoDiarioAsync(usuarioId, ct),
                 intervaloSegundos = Math.Clamp(configuracion.GetValue<int?>("PostulacionesIA:IntervaloSegundos") ??
-                    Math.Clamp(configuracion.GetValue<int?>("PostulacionesIA:IntervaloMinutos") ?? 2, 1, 60) * 60, 10, 3600),
-                intervaloMinutos = Math.Clamp(configuracion.GetValue<int?>("PostulacionesIA:IntervaloMinutos") ?? 2, 1, 60),
+                    Math.Clamp(configuracion.GetValue<int?>("PostulacionesIA:IntervaloMinutos") ?? 1, 1, 60) * 60, 10, 3600),
+                intervaloMinutos = Math.Clamp(configuracion.GetValue<int?>("PostulacionesIA:IntervaloMinutos") ?? 1, 1, 60),
                 oferta = empleo is null ? null : new { empleo.Id, empleo.Titulo, empleo.EmpresaId },
                 integracionHabilitada = configuracion.GetValue<bool>("PostulacionesIA:IntegracionChatbotHabilitada"),
                 procesamientoHabilitado = configuracion.GetValue<bool>("PostulacionesIA:ProcesamientoHabilitado")
@@ -236,11 +282,11 @@ public static class PendientesYPreparacionesEndpoints
         });
 
         grupo.MapPost("/preparaciones/{id:guid}/cancelar", async (
-            Guid id, ClaimsPrincipal usuario, PreparacionesService servicio, CancellationToken ct) =>
+            Guid id, ClaimsPrincipal usuario, PreparacionesService servicio, CancellationToken ct, bool quitarPendiente = false, bool excluirOferta = false) =>
         {
             if (!Guid.TryParse(usuario.FindFirst("sub")?.Value, out var usuarioId))
                 return Results.Unauthorized();
-            var preparacion = await servicio.CancelarAsync(id, usuarioId, ct);
+            var preparacion = await servicio.CancelarAsync(id, usuarioId, ct, quitarPendiente, excluirOferta);
             if (preparacion is null) return Results.NotFound();
             return preparacion.Estado == Domain.Enums.EstadoPreparacionPostulacion.CancelacionSolicitada
                 ? Results.Accepted($"/api/postulaciones/preparaciones/{id}", preparacion)

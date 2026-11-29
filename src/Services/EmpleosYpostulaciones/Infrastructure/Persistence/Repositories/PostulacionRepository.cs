@@ -112,13 +112,7 @@ public class PostulacionRepository(AppDbContext db) : IPostulacionRepository
         // Las preparaciones e intentos permanecen: no se reintegra el cupo diario.
         await db.PreparacionesPostulacion.Where(p => p.PostulacionId == postulacionId)
             .ExecuteUpdateAsync(s => s.SetProperty(p => p.PostulacionId, (Guid?)null), ct);
-        if (!await db.Postulaciones.AsNoTracking().AnyAsync(p => p.UsuarioId == usuarioId &&
-                p.EmpleoId == referencia.EmpleoId && p.Id != postulacionId && p.Estado != EstadoPostulacion.Retirada, ct) &&
-            !await db.PreparacionesPostulacion.AsNoTracking().AnyAsync(p => p.UsuarioId == usuarioId &&
-                p.EmpleoId == referencia.EmpleoId && p.Estado != EstadoPreparacionPostulacion.Cancelada &&
-                p.Estado != EstadoPreparacionPostulacion.Fallida && p.Estado != EstadoPreparacionPostulacion.Enviada, ct) &&
-            !await db.OfertasDescartadas.AnyAsync(p => p.UsuarioId == usuarioId && p.EmpleoId == referencia.EmpleoId, ct))
-            db.OfertasDescartadas.Add(new OfertaDescartada { UsuarioId = usuarioId, EmpleoId = referencia.EmpleoId });
+        // Eliminar el historial no expresa una exclusión del agente.
         db.Postulaciones.Remove(postulacion);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -135,6 +129,10 @@ public class PostulacionRepository(AppDbContext db) : IPostulacionRepository
             HistorialEstadosJson = p.HistorialEstadosJson,
             FechaPostulacion = p.FechaPostulacion
         });
+
+    public Task<List<EstadoOfertaPostulacion>> ListarEstadosVigentesAsync(Guid usuarioId, CancellationToken ct = default) =>
+        db.Postulaciones.AsNoTracking().Where(x => x.UsuarioId == usuarioId && x.Estado != EstadoPostulacion.Retirada)
+            .Select(x => new EstadoOfertaPostulacion(x.Id, x.EmpleoId, x.Estado)).ToListAsync(ct);
 
     public Task<List<Postulacion>> ObtenerPorUsuarioAsync(
         Guid usuarioId,
@@ -194,9 +192,7 @@ public class PostulacionRepository(AppDbContext db) : IPostulacionRepository
                 p.HistorialEstadosJson = System.Text.Json.JsonSerializer.Serialize(entradas,
                     new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
                 p.Estado = nuevo;
-                if (esPostulante && nuevo == EstadoPostulacion.Retirada &&
-                    !await db.OfertasDescartadas.AnyAsync(x => x.UsuarioId == p.UsuarioId && x.EmpleoId == p.EmpleoId, ct))
-                    db.OfertasDescartadas.Add(new OfertaDescartada { UsuarioId = p.UsuarioId, EmpleoId = p.EmpleoId });
+                // Retirar una postulación no expresa una exclusión del agente.
                 await db.SaveChangesAsync(ct);
             }
             await tx.CommitAsync(ct);
