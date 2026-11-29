@@ -1,3 +1,5 @@
+using Application.Notificaciones;
+using Usuarios.Infrastructure.Workers;
 using Application.Auth;
 using Application.Cvs;
 using Application.PerfilLaboral;
@@ -29,6 +31,9 @@ public static class DependencyInjection
             options => options.UseNpgsql(connectionString));
 
         services.AddScoped<IUsuarioRepository, UsuarioRepository>();
+        services.AddScoped<INotificacionRepository, NotificacionRepository>();
+        services.AddSingleton<INotificacionQueue, NotificacionQueue>();
+        services.AddHostedService<NotificacionWorker>();
         services.AddScoped<Application.Cvs.ICvRepository, CvRepository>();
         services.AddScoped<IPerfilLaboralRepository, PerfilLaboralRepository>();
         services.AddScoped<IPasswordService, PasswordService>();

@@ -1,3 +1,4 @@
+using Application.Notificaciones;
 using PortalEmpleo.Shared.Authentication;
 using Application.Auth;
 using Application.Cvs;
@@ -144,6 +145,7 @@ builder.Services.AddDataProtection()
 
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddScoped<AuthService>();
+builder.Services.AddScoped<NotificacionService>();
 builder.Services.AddScoped<PerfilLaboralService>();
 builder.Services.AddScoped<ConfiguracionPostulacionesService>();
 builder.Services.AddScoped<CvService>();
