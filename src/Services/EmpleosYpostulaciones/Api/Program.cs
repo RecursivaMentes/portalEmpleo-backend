@@ -1,7 +1,10 @@
+using PortalEmpleo.Shared.Authentication;
 using System.Text.Json.Serialization;
 using Application.Empleos;
 using Application.Postulaciones;
 using EmpleosYpostulaciones.Infrastructure.Clients;
+using EmpleosYpostulaciones.Infrastructure.Services;
+using EmpleosYpostulaciones.Api.Services;
 using EmpleosYpostulaciones.Infrastructure;
 using EmpleosYpostulaciones.Api.Endpoints;
 using EmpleosYpostulaciones.Api.Exceptions;
@@ -17,6 +20,59 @@ builder.Services.AddProblemDetails();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddScoped<EmpleoService>();
 builder.Services.AddScoped<PostulacionService>();
+builder.Services.AddScoped<SeguimientoPostulacionesService>();
+builder.Services.AddScoped<PendientesService>();
+builder.Services.AddScoped<PreparacionesService>();
+builder.Services.AddScoped<RevisionPreparacionesService>();
+builder.Services.AddScoped<OrdenamientoPendientesService>();
+builder.Services.AddSingleton<DiagnosticoAgentePostulaciones>();
+builder.Services.AddScoped<ProcesamientoAutonomoService>();
+builder.Services.AddScoped<SolicitudUsuarioIAService>();
+builder.Services.AddScoped<AprobacionCvIAService>();
+builder.Services.AddScoped<RevisionIAService>();
+builder.Services.AddScoped<RevisionCvIAService>();
+builder.Services.AddScoped<ConsultasAutonomasHttpClient>();
+builder.Services.AddScoped<IConsultasProcesamientoInterno>(s => s.GetRequiredService<ConsultasAutonomasHttpClient>());
+builder.Services.AddScoped<IDatosExternosOrdenamientoInterno>(s => s.GetRequiredService<ConsultasAutonomasHttpClient>());
+builder.Services.AddHttpClient<IPreparadorPostulacionesIA, PreparadorIAChatbot>(client =>
+{
+    var url = builder.Configuration["Services:Chatbot:BaseUrl"]
+        ?? throw new InvalidOperationException("Falta Services:Chatbot:BaseUrl");
+    client.BaseAddress = new Uri(url.TrimEnd('/') + "/");
+    client.Timeout = TimeSpan.FromSeconds(120);
+});
+builder.Services.AddHostedService<ProgramadorPostulaciones>();
+builder.Services.AddScoped<IDatosExternosOrdenamiento, DatosOrdenamientoHttpClient>();
+builder.Services.AddHttpClient("UsuariosOrdenPendientes", client =>
+{
+    client.BaseAddress = new Uri((builder.Configuration["Services:Usuarios:BaseUrl"]
+        ?? throw new InvalidOperationException("Falta Services:Usuarios:BaseUrl")).TrimEnd('/') + "/");
+    client.Timeout = TimeSpan.FromSeconds(10);
+});
+builder.Services.AddHttpClient("RecomendacionesOrdenPendientes", client =>
+{
+    client.BaseAddress = new Uri((builder.Configuration["Services:Recomendaciones:BaseUrl"]
+        ?? throw new InvalidOperationException("Falta Services:Recomendaciones:BaseUrl")).TrimEnd('/') + "/");
+    client.Timeout = TimeSpan.FromSeconds(10);
+});
+builder.Services.AddHttpClient<IConsultaCvParaCompararIA, ConsultaCvComparacionIAClient>(client =>
+{
+    client.BaseAddress = new Uri((builder.Configuration["Services:Usuarios:BaseUrl"]
+        ?? throw new InvalidOperationException("Falta Services:Usuarios:BaseUrl")).TrimEnd('/') + "/");
+    client.Timeout = TimeSpan.FromSeconds(15);
+});
+builder.Services.AddHttpClient<IAplicacionCvAprobado, AplicacionCvAprobadoClient>(client =>
+{
+    client.BaseAddress = new Uri((builder.Configuration["Services:Usuarios:BaseUrl"]
+        ?? throw new InvalidOperationException("Falta Services:Usuarios:BaseUrl")).TrimEnd('/') + "/");
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
+builder.Services.AddHttpClient<ICopiaHistoricaCv, CopiaHistoricaCvClient>(client =>
+{
+    client.BaseAddress = new Uri((builder.Configuration["Services:Usuarios:BaseUrl"]
+        ?? throw new InvalidOperationException("Falta Services:Usuarios:BaseUrl")).TrimEnd('/') + "/");
+    client.Timeout = TimeSpan.FromSeconds(40);
+});
 builder.Services.AddHttpClient<ICvValidationClient, CvValidationHttpClient>(client =>
 {
     var baseUrl = builder.Configuration["Services:Usuarios:BaseUrl"]
@@ -25,6 +81,13 @@ builder.Services.AddHttpClient<ICvValidationClient, CvValidationHttpClient>(clie
     client.Timeout = TimeSpan.FromSeconds(10);
 });
 
+builder.Services.AddHttpClient<IPerfilLaboralValidationClient, PerfilLaboralValidationHttpClient>(client =>
+{
+    var baseUrl = builder.Configuration["Services:Usuarios:BaseUrl"]
+        ?? throw new InvalidOperationException("Falta Services:Usuarios:BaseUrl");
+    client.BaseAddress = new Uri(baseUrl.TrimEnd('/') + "/");
+    client.Timeout = TimeSpan.FromSeconds(10);
+});
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
     options.SerializerOptions.Converters.Add(
@@ -71,6 +134,10 @@ builder.Services
                 NameClaimType = "sub",
                 RoleClaimType = "role"
             };
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context => { context.Token = AuthenticatedToken.Read(context.Request); return Task.CompletedTask; }
+        };
     });
 
 builder.Services.AddAuthorization();
@@ -79,9 +146,10 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("Frontend", policy =>
     {
-        policy.WithOrigins("http://localhost:5173")
+        policy.WithOrigins(builder.Configuration["Frontend:Origin"] ?? "http://localhost:5173")
               .AllowAnyHeader()
-              .AllowAnyMethod();
+              .AllowAnyMethod()
+              .AllowCredentials();//para cookie
     });
 });
 
@@ -98,10 +166,14 @@ app.UseHttpsRedirection();
 
 app.UseCors("Frontend");
 
+app.UseCookieCsrfProtection(builder.Configuration);
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapEmpleosEndpoints();
+app.MapConsultaOfertaIAEndpoints();
 app.MapPostulacionesEndpoints();
+app.MapPendientesYPreparacionesEndpoints();
+app.MapConfiguracionInternaEndpoints();
 
 app.Run();

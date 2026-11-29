@@ -1,4 +1,4 @@
-﻿using Npgsql;
+using Npgsql;
 using System.Data;
 using Application.Auth;
 using Domain.Entities;
@@ -29,6 +29,12 @@ public class UsuarioRepository(AppDbContext db) : IUsuarioRepository
                 cancellationToken);
     }
 
+    public Task<List<Guid>> ListarIdsAgenteLegadoAsync(CancellationToken ct = default) =>
+        db.Database.SqlQueryRaw<Guid>("""
+            SELECT "Id" AS "Value" FROM usuarios
+            WHERE "Estado" = TRUE AND "PreferenciasJson"->'postulacionesInteligentes'->>'modo' IN ('Automatica', 'Asistida')
+            """).ToListAsync(ct);
+
     public async Task AddAsync(
         Usuario usuario,
         CancellationToken cancellationToken = default)
@@ -47,6 +53,12 @@ public class UsuarioRepository(AppDbContext db) : IUsuarioRepository
         }
     }
 
+    public Task ActualizarPreferenciasLaboralesAsync(Guid usuarioId, string preferenciasJson,
+        CancellationToken cancellationToken = default) =>
+        db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE usuarios SET \"PreferenciasJson\" = jsonb_set(COALESCE(\"PreferenciasJson\", '{{}}'::jsonb), '{{preferenciasLaborales}}', CAST({preferenciasJson} AS jsonb), true) WHERE \"Id\" = {usuarioId} AND \"Estado\" = TRUE",
+            cancellationToken);
+
     public async Task UpdateAsync(
         Usuario usuario,
         CancellationToken cancellationToken = default)
@@ -55,4 +67,23 @@ public class UsuarioRepository(AppDbContext db) : IUsuarioRepository
         await db.SaveChangesAsync(cancellationToken);
     }
 
+    public async Task<bool> UpdatePasswordIfUnchangedAsync(
+        Guid userId,
+        string currentPasswordHash,
+        string newPasswordHash,
+        CancellationToken cancellationToken = default)
+    {
+        var updatedRows = await db.Usuarios
+            .Where(u =>
+                u.Id == userId &&
+                u.PasswordHash == currentPasswordHash &&
+                u.Estado)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(
+                    u => u.PasswordHash,
+                    newPasswordHash),
+                cancellationToken);
+
+        return updatedRows == 1;
+    }
 }

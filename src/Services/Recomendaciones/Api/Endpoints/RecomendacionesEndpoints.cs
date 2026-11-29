@@ -1,3 +1,4 @@
+using PortalEmpleo.Shared.Authentication;
 using Recomendaciones.Application.DTOs;
 using Recomendaciones.Application.Services;
 using Recomendaciones.Infrastructure.Services;
@@ -51,11 +52,9 @@ public static class RecomendacionesEndpoints
                 if (usuarioAutenticado != usuarioId)
                     return Results.Forbid();
 
-                var autorizacion = solicitud.Headers.Authorization.ToString();
-                if (!autorizacion.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                if (!TryObtenerAccessToken(solicitud, out var accessToken))
                     return Results.Unauthorized();
 
-                var accessToken = autorizacion["Bearer ".Length..].Trim();
                 var resultados = await service.AnalizarAsync(
                     usuarioId, accessToken, cancellationToken);
 
@@ -87,11 +86,9 @@ public static class RecomendacionesEndpoints
                 if (usuarioAutenticado != usuarioId)
                     return Results.Forbid();
 
-                var autorizacion = solicitud.Headers.Authorization.ToString();
-                if (!autorizacion.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                if (!TryObtenerAccessToken(solicitud, out var accessToken))
                     return Results.Unauthorized();
 
-                var accessToken = autorizacion["Bearer ".Length..].Trim();
                 var recomendaciones = await service.ObtenerRecomendacionesAsync(
                     usuarioId, accessToken, cancellationToken);
 
@@ -103,5 +100,54 @@ public static class RecomendacionesEndpoints
 
                 return Results.Ok(recomendaciones);
             }).RequireAuthorization();
+
+        app.MapGet("/api/recomendaciones/compatibilidad/{empleoId:guid}",
+            async (
+                Guid empleoId,
+                ClaimsPrincipal usuario,
+                HttpRequest solicitud,
+                AnalisisOfertasService service,
+                CancellationToken cancellationToken) =>
+            {
+                if (empleoId == Guid.Empty)
+                    return Results.BadRequest(new { mensaje = "El empleoId es obligatorio." });
+
+                if (!Guid.TryParse(usuario.FindFirst("sub")?.Value, out var usuarioId))
+                    return Results.Unauthorized();
+
+                var autorizacion = solicitud.Headers.Authorization.ToString();
+                if (!autorizacion.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                    return Results.Unauthorized();
+
+                var accessToken = autorizacion["Bearer ".Length..].Trim();
+                if (string.IsNullOrWhiteSpace(accessToken))
+                    return Results.Unauthorized();
+
+                var (compatibilidad, error) = await service.AnalizarEmpleoAsync(
+                    usuarioId, empleoId, accessToken, cancellationToken);
+
+                return error switch
+                {
+                    "PERFIL_NO_ENCONTRADO" => Results.NotFound(
+                        new { mensaje = "No se encontró el perfil laboral del usuario." }),
+                    "EMPLEO_NO_ENCONTRADO" => Results.NotFound(
+                        new { mensaje = "No se encontró la oferta laboral publicada." }),
+                    "REQUISITOS_INSUFICIENTES" => Results.UnprocessableEntity(
+                        new { mensaje = "La oferta no tiene requisitos para calcular la compatibilidad." }),
+                    null when compatibilidad is not null => Results.Ok(compatibilidad),
+                    _ => Results.Problem("No se pudo obtener la compatibilidad de la oferta.")
+                };
+            }).RequireAuthorization();
+    }
+    private static bool TryObtenerAccessToken(HttpRequest solicitud, out string accessToken)
+    {
+        var token = AuthenticatedToken.Read(solicitud); if (!string.IsNullOrWhiteSpace(token))
+        {
+            accessToken = token;
+            return true;
+        }
+
+        accessToken = string.Empty;
+        return false;
     }
 }

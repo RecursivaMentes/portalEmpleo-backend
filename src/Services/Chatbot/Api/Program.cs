@@ -1,4 +1,8 @@
+using PortalEmpleo.Shared.Authentication;
 using Application.Chats;
+using Application.Postulaciones;
+using Application.Herramientas;
+using Chatbot.Infrastructure.Clients;
 using Application.Cvs;
 using Chatbot.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
@@ -39,6 +43,30 @@ builder.Services.Configure<ApiBehaviorOptions>(options =>
 });
 
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddHttpClient("UsuariosIA", client =>
+{
+    client.BaseAddress = new Uri((builder.Configuration["Servicios:Usuarios:BaseUrl"]
+        ?? "http://localhost:5078").TrimEnd('/') + "/");
+    client.Timeout = TimeSpan.FromSeconds(15);
+});
+builder.Services.AddHttpClient("EmpleosIA", client =>
+{
+    var baseUrl = builder.Configuration["Servicios:Empleos:BaseUrl"]
+        ?? throw new InvalidOperationException("Falta Servicios:Empleos:BaseUrl");
+    client.BaseAddress = new Uri(baseUrl.TrimEnd('/') + "/");
+    client.Timeout = TimeSpan.FromSeconds(15);
+});
+builder.Services.AddHttpClient<IConsultaEmpleosChat, ConsultaEmpleosChatHttpClient>(client =>
+{
+    var url = builder.Configuration["Servicios:Empleos:BaseUrl"]
+        ?? throw new InvalidOperationException("Falta Servicios:Empleos:BaseUrl");
+    client.BaseAddress = new Uri(url.TrimEnd('/') + "/");
+    client.Timeout = TimeSpan.FromSeconds(10);
+});
+builder.Services.AddScoped<HerramientasEmpleos>();
+// Las postulaciones se inician desde la accion autenticada de la oferta, no desde el chat.
+builder.Services.AddScoped<IDatosPreparacionIA, DatosPreparacionIAHttpClient>();
+builder.Services.AddScoped<PreparacionPostulacionesIAService>();
 builder.Services.AddScoped<ChatService>();
 builder.Services.AddScoped<GeneracionCvService>();
 builder.Services.AddScoped<AnalisisCvService>();
@@ -49,9 +77,10 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("Frontend", policy =>
     {
-        policy.WithOrigins("http://localhost:5173")
+        policy.WithOrigins(builder.Configuration["Frontend:Origin"] ?? "http://localhost:5173")
               .AllowAnyHeader()
-              .AllowAnyMethod();
+              .AllowAnyMethod()
+              .AllowCredentials();//para cookie
     });
 });
 
@@ -93,6 +122,10 @@ builder.Services
             NameClaimType = "sub",
             RoleClaimType = "role"
         };
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context => { context.Token = AuthenticatedToken.Read(context.Request); return Task.CompletedTask; }
+        };
     });
 
 builder.Services.AddAuthorization();
@@ -108,6 +141,7 @@ app.UseHttpsRedirection();
 
 app.UseCors("Frontend");
 
+app.UseCookieCsrfProtection(builder.Configuration);
 app.UseAuthentication();
 app.UseAuthorization();
 

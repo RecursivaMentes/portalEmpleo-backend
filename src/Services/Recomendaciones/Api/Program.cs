@@ -1,3 +1,4 @@
+using PortalEmpleo.Shared.Authentication;
 using Recomendaciones.Application.Services;
 using Recomendaciones.Api.Endpoints;
 using Recomendaciones.Api.Exceptions;
@@ -40,6 +41,10 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             NameClaimType = "sub",
             RoleClaimType = "role"
         };
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context => { context.Token = AuthenticatedToken.Read(context.Request); return Task.CompletedTask; }
+        };
     });
 builder.Services.AddAuthorization();
 
@@ -47,7 +52,7 @@ builder.Services.AddScoped<CompatibilidadService>();
 builder.Services.AddScoped<AnalisisOfertasService>();
 builder.Services.AddScoped<RecomendacionesService>();
 
-builder.Services.AddHttpClient<UsuariosClient>(client =>
+builder.Services.AddHttpClient<Recomendaciones.Application.Integrations.IUsuariosRecomendaciones, UsuariosClient>(client =>
 {
     var url = builder.Configuration["Microservices:UsuariosUrl"]
         ?? throw new InvalidOperationException(
@@ -57,7 +62,7 @@ builder.Services.AddHttpClient<UsuariosClient>(client =>
     client.Timeout = TimeSpan.FromSeconds(10);
 });
 
-builder.Services.AddHttpClient<EmpleosClient>(client =>
+builder.Services.AddHttpClient<Recomendaciones.Application.Integrations.IEmpleosRecomendaciones, EmpleosClient>(client =>
 {
     var url = builder.Configuration["Microservices:EmpleosUrl"]
         ?? throw new InvalidOperationException(
@@ -71,9 +76,10 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("Frontend", policy =>
     {
-        policy.WithOrigins("http://localhost:5173")
+        policy.WithOrigins(builder.Configuration["Frontend:Origin"] ?? "http://localhost:5173")
               .AllowAnyHeader()
-              .AllowAnyMethod();
+              .AllowAnyMethod()
+              .AllowCredentials();//para cookie
     });
 });
 
@@ -98,9 +104,11 @@ if (app.Environment.IsDevelopment())
 
 app.UseCors("Frontend");
 app.UseHttpsRedirection();
+app.UseCookieCsrfProtection(builder.Configuration);
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapRecomendacionesEndpoints();
+app.MapRecomendacionesInternasEndpoints();
 
 app.Run();
