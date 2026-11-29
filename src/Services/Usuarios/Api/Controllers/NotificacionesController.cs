@@ -1,4 +1,5 @@
-﻿using Application.Notificaciones;
+using Usuarios.Api.Security;
+using Application.Notificaciones;
 using Application.Notificaciones.Requests;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -11,7 +12,7 @@ namespace Usuarios.Api.Controllers;
 [Authorize]
 [Route("api/notificaciones")]
 public class NotificacionesController(
-    NotificacionService notificacionService) : ControllerBase
+    NotificacionService notificacionService, IConfiguration configuracion) : ControllerBase
 {
     private Guid? ObtenerUsuarioId()
     {
@@ -98,18 +99,12 @@ public class NotificacionesController(
     [HttpPost("internas")]
     public async Task<IActionResult> CrearInterna(
     [FromBody] CrearNotificacionRequest request,
-    [FromHeader(Name = "X-Internal-Api-Key")] string? apiKey,
     CancellationToken cancellationToken)
     {
-        var claveConfigurada = HttpContext.RequestServices
-            .GetRequiredService<IConfiguration>()["InternalApi:Key"];
-
-        if (string.IsNullOrEmpty(claveConfigurada) ||
-            string.IsNullOrEmpty(apiKey) ||
-            !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
-                System.Text.Encoding.UTF8.GetBytes(apiKey),
-                System.Text.Encoding.UTF8.GetBytes(claveConfigurada)))
-        {
+        if (!AutenticacionInterna.Autorizar(Request, configuracion, "EmpleosYpostulaciones") &&
+            !AutenticacionInterna.Autorizar(Request, configuracion, "Recomendaciones") &&
+            !AutenticacionInterna.Autorizar(Request, configuracion, "Chatbot"))
+{
             return Unauthorized(new { message = "Acceso no autorizado." });
         }
 
