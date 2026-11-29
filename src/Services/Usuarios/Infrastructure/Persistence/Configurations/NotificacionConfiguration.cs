@@ -15,6 +15,8 @@ public class NotificacionConfiguration : IEntityTypeConfiguration<Notificacion>
             .HasConversion<string>()
             .HasMaxLength(30);
 
+        builder.Property(x => x.Evento).HasMaxLength(3);
+
         builder.Property(x => x.Mensaje)
             .HasMaxLength(1000)
             .IsRequired();

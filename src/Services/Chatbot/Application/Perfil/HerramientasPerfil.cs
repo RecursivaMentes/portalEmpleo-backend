@@ -22,6 +22,8 @@ public class HerramientasPerfil(IPerfilUsuarioClient perfiles, string accessToke
     private static readonly string[] NivelesIdioma = ["A1", "A2", "B1", "B2", "C1", "C2", "Nativo"];
     private static readonly string[] Modalidades = ["Presencial", "Remoto", "Hibrido"];
 
+    public bool PerfilLaboralModificado { get; private set; }
+
     private const int MaxItemsLista = 20;
     private const int MaxLargoItem = 100;
     private const int MaxLargoResumen = 2000;
@@ -289,7 +291,9 @@ public class HerramientasPerfil(IPerfilUsuarioClient perfiles, string accessToke
         if (nuevo is null)
             return new ResultadoHerramienta("Ese dato ya estaba cargado en el perfil; no hizo falta cambiar nada.", EsError: false);
 
+        var huboCambios = JsonSerializer.Serialize(laboral) != JsonSerializer.Serialize(nuevo);
         var resultado = await perfiles.GuardarPerfilLaboralAsync(accessToken, nuevo, ct);
+        if (resultado.Exito && huboCambios) PerfilLaboralModificado = true;
 
         return resultado.Exito
             ? new ResultadoHerramienta(mensajeExito, EsError: false)

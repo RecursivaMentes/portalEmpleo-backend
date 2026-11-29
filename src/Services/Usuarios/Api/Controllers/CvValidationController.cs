@@ -13,7 +13,7 @@ public sealed class CvValidationController(ICvRepository cvs) : ControllerBase
     public async Task<IActionResult> Validar(Guid cvId, CancellationToken cancellationToken)
     {
         if (!Guid.TryParse(User.FindFirst("sub")?.Value, out var usuarioId))
-            return Unauthorized(new { message = "Token invalido." });
+            return Unauthorized(new { message = "Token inválido." });
 
         // No se revela si el CV existe pero pertenece a otro usuario.
         return await cvs.PerteneceAUsuarioAsync(cvId, usuarioId, cancellationToken)

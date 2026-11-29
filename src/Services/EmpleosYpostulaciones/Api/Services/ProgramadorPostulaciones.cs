@@ -14,11 +14,11 @@ public sealed class ProgramadorPostulaciones(
     {
         // La reconciliacion de aprobaciones de CV SIEMPRE funciona. El envio
         // autonomo permanece sujeto a su propia configuracion.
-        var minutos = Math.Clamp(configuracion.GetValue<int?>("PostulacionesIA:IntervaloMinutos") ?? 1, 1, 60);
+        const int minutos = 1;
         logger.LogInformation("Postulaciones IA: integración Chatbot={Integracion}, ciclo autónomo={Procesamiento}, intervalo={Minutos} min.",
             configuracion.GetValue<bool>("PostulacionesIA:IntegracionChatbotHabilitada"),
             configuracion.GetValue<bool>("PostulacionesIA:ProcesamientoHabilitado"), minutos);
-        var segundos = Math.Clamp(configuracion.GetValue<int?>("PostulacionesIA:IntervaloSegundos") ?? minutos * 60, 10, 3600);
+        const int segundos = 60;
         logger.LogInformation("Intervalo efectivo del agente: {Segundos} segundos.", segundos);
         // Esperar un intervalo completo después del trabajo, sin ticks acumulados.
         do

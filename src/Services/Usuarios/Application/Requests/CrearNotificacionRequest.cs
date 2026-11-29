@@ -6,5 +6,7 @@ public record CrearNotificacionRequest(
     Guid UsuarioId,
     TipoNotificacion Tipo,
     string Mensaje,
-    Guid? ConversacionId
+    Guid? ConversacionId,
+    string? Evento = null,
+    string? ClaveEvento = null
 );

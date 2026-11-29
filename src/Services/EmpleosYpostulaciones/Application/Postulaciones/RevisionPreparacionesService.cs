@@ -10,7 +10,7 @@ public sealed class RevisionPreparacionesService(
     IPendientesYPreparacionesRepository repositorio,
     ICvValidationClient cvValidation,
     PostulacionService postulaciones,
-    IConfirmacionPreparacionRepository confirmacion)
+    IConfirmacionPreparacionRepository confirmacion, NotificacionesPostulaciones? notificaciones = null)
 {
     private async Task<PreparacionPostulacion?> ObtenerPendienteAsync(Guid id, Guid usuarioId, CancellationToken ct)
     {
@@ -111,6 +111,8 @@ public sealed class RevisionPreparacionesService(
             preparacion.TextoPresentacion), token, ct);
         postulacion.Origen = preparacion.Origen == OrigenPreparacionPostulacion.IniciativaIA
             ? "Asistida" : "SolicitudUsuario";
-        return await confirmacion.ConfirmarEnvioAsync(usuarioId, id, versionValidada, postulacion, ct);
+        var enviada = await confirmacion.ConfirmarEnvioAsync(usuarioId, id, versionValidada, postulacion, ct);
+        if (notificaciones is not null) await notificaciones.EnviadaAsync(enviada, false);
+        return enviada;
     }
 }

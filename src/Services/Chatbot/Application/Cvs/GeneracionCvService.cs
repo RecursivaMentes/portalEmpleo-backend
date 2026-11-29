@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Application.Chats;
 using Application.Perfil;
+using Application.Notificaciones;
 
 namespace Application.Cvs;
 
@@ -55,7 +56,7 @@ public partial class GeneracionCvService(
     IAsistenteIA asistente,
     IPerfilUsuarioClient perfiles,
     ICvUsuarioClient cvs,
-    GeneracionesEnCurso enCurso)
+    GeneracionesEnCurso enCurso, IClienteNotificacionesEventos? notificaciones = null)
 {
     public const int MaxLargoPuestoObjetivo = 200;
 
@@ -95,6 +96,15 @@ public partial class GeneracionCvService(
 
             var creado = await cvs.CrearAsync(accessToken, titulo, cv, request.EsPrincipal, cancellationToken);
 
+            if (creado.Cv is { } cvGuardado && notificaciones is not null)
+            {
+                try
+                {
+                    await notificaciones.PublicarAsync(usuarioId, "N12", cvGuardado.Id.ToString("D"),
+                        $"Tu currículum {cvGuardado.Titulo} fue generado correctamente con inteligencia artificial.");
+                }
+                catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("No se publicó N12: {0}.", ex.GetType().Name); }
+            }
             return creado.Exito
                 ? new ResultadoGeneracion(creado.Cv)
                 : new ResultadoGeneracion(null, MotivoErrorGeneracion.NoSePudoGuardar,

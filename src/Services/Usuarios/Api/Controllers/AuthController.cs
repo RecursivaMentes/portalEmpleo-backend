@@ -74,7 +74,7 @@ public class AuthController(AuthService authService, IWebHostEnvironment environ
     {
         var userIdToken = User.FindFirst("sub")?.Value;
         if (!Guid.TryParse(userIdToken, out var userId))
-            return Unauthorized(new { message = "Token invalido." });
+            return Unauthorized(new { message = "Token inválido." });
 
         if ((request.Nombre is not null && string.IsNullOrWhiteSpace(request.Nombre)) ||
             (request.Apellido is not null && string.IsNullOrWhiteSpace(request.Apellido)))
@@ -119,7 +119,7 @@ public class AuthController(AuthService authService, IWebHostEnvironment environ
     {
         var userIdToken = User.FindFirst("sub")?.Value;
         if (!Guid.TryParse(userIdToken, out var userId))
-            return Unauthorized(new { message = "Token invalido." });
+            return Unauthorized(new { message = "Token inválido." });
 
         var perfil = await authService.GetByIdAsync(userId, cancellationToken);
         if (perfil is null)

@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Application.Chats;
 using Application.Cvs;
 using Application.Perfil;
+using Application.Notificaciones;
 using Chatbot.Infrastructure.Ai;
 using Chatbot.Infrastructure.Clients;
 using Chatbot.Infrastructure.Persistence;
@@ -55,6 +56,12 @@ public static class DependencyInjection
 
         if (!Uri.TryCreate(baseUrl.TrimEnd('/') + "/", UriKind.Absolute, out var baseUri))
             throw new InvalidOperationException($"Servicios:Usuarios:BaseUrl '{baseUrl}' no es una URL válida.");
+
+        services.AddHttpClient<IClienteNotificacionesEventos, NotificacionesEventosHttpClient>(client =>
+        {
+            client.BaseAddress = baseUri;
+            client.Timeout = TimeSpan.FromSeconds(3);
+        });
 
         // Timeout corto: si Usuarios no responde pronto, el chat sigue sin el perfil.
         services.AddSingleton<IPerfilUsuarioClient>(sp => new UsuariosClient(

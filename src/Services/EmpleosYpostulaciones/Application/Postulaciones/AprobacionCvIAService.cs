@@ -12,7 +12,7 @@ public sealed class AprobacionCvIAService(
     IRegistroProcesamientoAutonomo registro,
     OrdenamientoPendientesService ordenamiento,
     PostulacionService postulaciones,
-    IConfirmacionPreparacionRepository confirmacion)
+    IConfirmacionPreparacionRepository confirmacion, NotificacionesPostulaciones? notificaciones = null)
 {
     public async Task<PreparacionPostulacion?> AprobarAsync(Guid id, Guid usuarioId,
         int versionVista, CancellationToken ct = default)
@@ -59,6 +59,7 @@ public sealed class AprobacionCvIAService(
                     prep.FechaActualizacion = DateTime.UtcNow;
                     await repositorio.GuardarPreparacionAsync(prep, ct);
                 }
+                if (notificaciones is not null) await notificaciones.PreparacionAsync(prep);
                 return prep;
             }
             // La aprobación de CV NO autoriza envío en Asistida ni Desactivada.
@@ -77,10 +78,15 @@ public sealed class AprobacionCvIAService(
                     prep.UltimoError = "No se pudo contabilizar la propuesta asistida por el límite diario.";
                     prep.FechaActualizacion = DateTime.UtcNow;
                     await repositorio.GuardarPreparacionAsync(prep, ct);
+                    if (notificaciones is not null) await notificaciones.PreparacionAsync(prep);
                     return prep;
                 }
             }
-            if (config is null || !ProcesamientoAutonomoService.EnvioSinAprobacionPermitido(config.Modo)) return prep;
+            if (config is null || !ProcesamientoAutonomoService.EnvioSinAprobacionPermitido(config.Modo))
+            {
+                if (notificaciones is not null) await notificaciones.PreparacionAsync(prep);
+                return prep;
+            }
             // Una solicitud explicita no consume el limite diario, pero el procesamiento
             // iniciado por la IA debe revalidar cupo, compatibilidad y exclusiones.
             if (prep.Origen == OrigenPreparacionPostulacion.IniciativaIA)
@@ -110,6 +116,7 @@ public sealed class AprobacionCvIAService(
             else
                 await confirmacion.ConfirmarEnvioAutomaticoAsync(usuarioId, prep.Id,
                     prep.VersionEdicion, postulacion, ct);
+            if (notificaciones is not null) await notificaciones.EnviadaAsync(postulacion, true);
             return await repositorio.ObtenerPreparacionAsync(id, usuarioId, ct) ?? prep;
         }
         catch (PostulacionException ex) when (ex.CodigoError is
@@ -147,6 +154,7 @@ public sealed class AprobacionCvIAService(
             vigente.UltimoError = "No se pudo completar el envío. Revisá la preparación.";
             vigente.FechaActualizacion = DateTime.UtcNow;
             await repositorio.GuardarPreparacionAsync(vigente, CancellationToken.None);
+            if (notificaciones is not null) await notificaciones.PreparacionAsync(vigente);
         }
         catch { /* Se recuperará en el ciclo de reconciliación. */ }
     }

@@ -9,13 +9,13 @@ public sealed class SolicitudUsuarioIAService(
     IConsultasProcesamientoInterno consultas,
     IPreparadorPostulacionesIA preparador,
     PostulacionService postulaciones,
-    IConfirmacionPreparacionRepository confirmacion)
+    IConfirmacionPreparacionRepository confirmacion, NotificacionesPostulaciones? notificaciones = null)
 {
     public async Task<PreparacionPostulacion> SolicitarAsync(Guid usuarioId, Guid empleoId,
         CancellationToken ct = default)
     {
         if (!preparador.Disponible)
-            throw new InvalidOperationException("La integracion del preparador IA no esta habilitada.");
+            throw new InvalidOperationException("La integración del preparador IA no está habilitada.");
         await preparaciones.ValidarSinPostulacionAsync(usuarioId, empleoId, ct);
         var configuracion = await consultas.ConfiguracionAsync(usuarioId, ct)
             ?? throw PostulacionException.DatosInvalidos();
@@ -55,7 +55,7 @@ public sealed class SolicitudUsuarioIAService(
             var resultado = await preparador.PrepararAsync(usuarioId, empleoId, ct);
             // No alterar una preparacion si se solicito cancelacion durante la inferencia.
             var actual = await repositorio.ObtenerEstadoVigenteAsync(preparacion.Id, usuarioId, ct)
-                ?? throw new InvalidOperationException("Preparacion no encontrada.");
+                ?? throw new InvalidOperationException("Preparación no encontrada.");
             if (actual.Estado == EstadoPreparacionPostulacion.CancelacionSolicitada)
             {
                 actual.Estado = EstadoPreparacionPostulacion.Cancelada;
@@ -79,6 +79,7 @@ public sealed class SolicitudUsuarioIAService(
                     : EstadoPreparacionPostulacion.PendienteAprobacion;
             actual.FechaActualizacion = DateTime.UtcNow;
             await repositorio.GuardarPreparacionAsync(actual, ct);
+            if (notificaciones is not null) await notificaciones.PreparacionAsync(actual);
             if (actual.Estado == EstadoPreparacionPostulacion.PendienteAprobacionCv)
                 return actual;
             // Solicitud expresa no anula la configuracion: solo Automatica autoriza envio.
@@ -90,6 +91,7 @@ public sealed class SolicitudUsuarioIAService(
                 {
                     actual.Estado = EstadoPreparacionPostulacion.PendienteAprobacion;
                     await repositorio.GuardarPreparacionAsync(actual, ct);
+                    if (notificaciones is not null) await notificaciones.PreparacionAsync(actual);
                 }
                 return actual;
             }
@@ -99,6 +101,7 @@ public sealed class SolicitudUsuarioIAService(
             postulacion.Origen = "SolicitudUsuario";
             await confirmacion.ConfirmarEnvioAutomaticoAsync(usuarioId, actual.Id,
                 actual.VersionEdicion, postulacion, ct);
+            if (notificaciones is not null) await notificaciones.EnviadaAsync(postulacion, true);
             return await preparaciones.ObtenerAsync(actual.Id, usuarioId, ct) ?? actual;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

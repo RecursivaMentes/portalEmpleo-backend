@@ -10,7 +10,8 @@ public sealed class ProcesamientoAutonomoService(
     PreparacionesService preparaciones,
     IPreparadorPostulacionesIA preparador,
     PostulacionService postulaciones,
-    IConfirmacionPreparacionRepository confirmacion, DiagnosticoAgentePostulaciones? diagnostico = null)
+    IConfirmacionPreparacionRepository confirmacion, DiagnosticoAgentePostulaciones? diagnostico = null,
+    NotificacionesPostulaciones? notificaciones = null)
 {
     // UTC para definir la ventana diaria de consumo, sin depender del servidor.
     public static (DateTime Inicio, DateTime Fin) DiaUtc(DateTime ahora)
@@ -90,6 +91,7 @@ public sealed class ProcesamientoAutonomoService(
             }
             if (await registro.CupoConsumidoAsync(usuarioId, inicio, fin, ct) >= config.LimiteDiario)
             {
+                if (notificaciones is not null) await notificaciones.CupoDiarioAsync(usuarioId, inicio, config.LimiteDiario);
                 await Informar(usuarioId, "CupoAgotado", "Se alcanzó el límite diario de postulaciones autónomas.", null, ct);
                 continue;
             }
@@ -154,6 +156,8 @@ public sealed class ProcesamientoAutonomoService(
                 }
 
                 iniciado = true;
+                if (notificaciones is not null && candidato.FuenteOferta == PreparacionPostulacion.FuenteRecomendaciones)
+                    await notificaciones.RecomendacionAsync(usuarioId, oferta, candidato.Compatibilidad);
                 await Informar(usuarioId, "Preparando",
                     candidato.FuenteOferta == PreparacionPostulacion.FuenteRecomendaciones
                         ? "Se inició una preparación desde recomendaciones."
@@ -174,7 +178,7 @@ public sealed class ProcesamientoAutonomoService(
                         break;
                     }
                     if (actual.Estado != EstadoPreparacionPostulacion.Preparando)
-                        throw new InvalidOperationException("La preparacion cambio de estado.");
+                        throw new InvalidOperationException("La preparación cambió de estado.");
                     if (resultado.TextoPresentacion is { Length: > 4000 })
                         throw PostulacionException.PresentacionInvalida();
                     if (resultado.CvId == Guid.Empty)
@@ -200,6 +204,7 @@ public sealed class ProcesamientoAutonomoService(
                             await registro.GuardarPreparacionAsync(actual, ct);
                             break;
                         }
+                        if (notificaciones is not null) await notificaciones.PreparacionAsync(actual);
                         await RegistrarSinBloquear(usuarioId, oferta.Id, actual.Id, "RequiereCv", null, ct);
                         completadas++;
                         break;
@@ -216,6 +221,7 @@ public sealed class ProcesamientoAutonomoService(
                             await registro.GuardarPreparacionAsync(actual, ct);
                             break;
                         }
+                        if (notificaciones is not null) await notificaciones.PreparacionAsync(actual);
                         await RegistrarSinBloquear(usuarioId, oferta.Id, actual.Id, "PropuestaLista", null, ct);
                         completadas++;
                         break;
@@ -231,12 +237,13 @@ public sealed class ProcesamientoAutonomoService(
                         await registro.CupoConsumidoAsync(usuarioId, inicio, fin, ct) >= vigente.LimiteDiario)
                     {
                         actual.Estado = EstadoPreparacionPostulacion.PendienteAprobacion;
-                        actual.UltimoError = "El modo, la configuracion o el cupo cambio antes del envio.";
+                        actual.UltimoError = "El modo, la configuración o el cupo cambió antes del envío.";
                         if (!await registro.GuardarPropuestaConCupoAsync(actual, (vigente ?? config).LimiteDiario, inicio, fin, ct))
                         {
                             await RegistrarSinBloquear(usuarioId, oferta.Id, actual.Id, "Fallida", actual.UltimoError, ct);
                             break;
                         }
+                        if (notificaciones is not null) await notificaciones.PreparacionAsync(actual);
                         await RegistrarSinBloquear(usuarioId, oferta.Id, actual.Id, "PendienteRevision",
                             actual.UltimoError, ct);
                         break;
@@ -256,6 +263,7 @@ public sealed class ProcesamientoAutonomoService(
                             await RegistrarSinBloquear(usuarioId, oferta.Id, actual.Id, "Fallida", actual.UltimoError, ct);
                             break;
                         }
+                        if (notificaciones is not null) await notificaciones.PreparacionAsync(actual);
                         await RegistrarSinBloquear(usuarioId, oferta.Id, actual.Id, "PendienteRevision",
                             actual.UltimoError, ct);
                         break;
@@ -269,6 +277,7 @@ public sealed class ProcesamientoAutonomoService(
                     await confirmacion.ConfirmarEnvioConCupoAsync(usuarioId, actual.Id,
                         actual.VersionEdicion, postulacion, vigente.LimiteDiario,
                         inicio, fin, ct);
+                    if (notificaciones is not null) await notificaciones.EnviadaAsync(postulacion, true);
                     await RegistrarSinBloquear(usuarioId, oferta.Id, actual.Id, "Completada", null, ct);
                     completadas++;
                 }
@@ -291,6 +300,7 @@ public sealed class ProcesamientoAutonomoService(
                         vigente.UltimoError = ex.Message.Length > 500 ? ex.Message[..500] : ex.Message;
                         vigente.FechaActualizacion = DateTime.UtcNow;
                         await registro.GuardarPreparacionAsync(vigente, CancellationToken.None);
+                        if (notificaciones is not null) await notificaciones.PreparacionAsync(vigente);
                     }
                     await RegistrarSinBloquear(usuarioId, oferta.Id, preparacion.Id, "Fallida",
                         ex.Message, CancellationToken.None);
@@ -322,6 +332,22 @@ public sealed class ProcesamientoAutonomoService(
             }
             else if (!falloPreparacion)
                 await Informar(usuarioId, "EvaluacionFinalizada", "La evaluación terminó. Se volverá a revisar en el próximo ciclo.", candidatos.Count, ct);
+            // Verificar también al finalizar el ciclo, sin esperar la próxima evaluación.
+            if (notificaciones is not null)
+            {
+                try
+                {
+                    var vigenteCupo = await consultas.ConfiguracionAsync(usuarioId, ct);
+                    if (vigenteCupo is not null && Permitido(vigenteCupo.Modo) && vigenteCupo.LimiteDiario is >= 1 and <= 15)
+                    {
+                        var (desde, hasta) = DiaLocalUtc(DateTime.UtcNow, vigenteCupo.ZonaHoraria);
+                        if (await registro.CupoConsumidoAsync(usuarioId, desde, hasta, ct) >= vigenteCupo.LimiteDiario)
+                            await notificaciones.CupoDiarioAsync(usuarioId, desde, vigenteCupo.LimiteDiario);
+                    }
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                { System.Diagnostics.Trace.TraceWarning("No se pudo verificar el cupo para notificaciones: {0}.", ex.GetType().Name); }
+            }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)

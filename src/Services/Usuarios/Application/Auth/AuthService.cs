@@ -9,7 +9,8 @@ public class AuthService(
     IPasswordService passwords,
     ITokenService tokens,
     IPasswordResetTokenService passwordResetTokens,
-    IEmailService emailService)
+    IEmailService emailService,
+    Application.Notificaciones.NotificacionService? notificaciones = null)
 {
     public async Task<LoginResponse?> LoginAsync(
         LoginRequest request,
@@ -136,6 +137,7 @@ public class AuthService(
         await usuarios.UpdateAsync(
             user,
             cancellationToken);
+        if (notificaciones is not null) await notificaciones.NotificarCambioContrasenaAsync(user.Id);
 
         return true;
     }
@@ -190,10 +192,12 @@ public class AuthService(
 
         var newPasswordHash = passwords.HashPassword(request.NewPassword);
 
-        return await usuarios.UpdatePasswordIfUnchangedAsync(
+        var actualizado = await usuarios.UpdatePasswordIfUnchangedAsync(
             usuario.Id,
             usuario.PasswordHash,
             newPasswordHash,
             cancellationToken);
+        if (actualizado && notificaciones is not null) await notificaciones.NotificarCambioContrasenaAsync(usuario.Id);
+        return actualizado;
     }
 }

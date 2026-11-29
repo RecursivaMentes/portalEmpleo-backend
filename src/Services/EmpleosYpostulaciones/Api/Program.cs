@@ -20,6 +20,13 @@ builder.Services.AddProblemDetails();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddScoped<EmpleoService>();
 builder.Services.AddScoped<PostulacionService>();
+builder.Services.AddScoped<NotificacionesPostulaciones>();
+builder.Services.AddHttpClient<IClienteNotificacionesEventos, NotificacionesEventosHttpClient>(client =>
+{
+    client.BaseAddress = new Uri((builder.Configuration["Services:Usuarios:BaseUrl"]
+        ?? throw new InvalidOperationException("Falta Services:Usuarios:BaseUrl")).TrimEnd('/') + "/");
+    client.Timeout = TimeSpan.FromSeconds(3);
+});
 builder.Services.AddScoped<SeguimientoPostulacionesService>();
 builder.Services.AddScoped<PendientesService>();
 builder.Services.AddScoped<PreparacionesService>();

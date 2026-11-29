@@ -32,7 +32,7 @@ public class NotificacionesController(
         var usuarioId = ObtenerUsuarioId();
 
         if (usuarioId is null)
-            return Unauthorized(new { message = "Token invalido." });
+            return Unauthorized(new { message = "Token inválido." });
 
         var notificaciones = await notificacionService.ObtenerPorUsuarioAsync(
             usuarioId.Value,
@@ -49,7 +49,7 @@ public class NotificacionesController(
         var usuarioId = ObtenerUsuarioId();
 
         if (usuarioId is null)
-            return Unauthorized(new { message = "Token invalido." });
+            return Unauthorized(new { message = "Token inválido." });
 
         var cantidad = await notificacionService.ContarNoLeidasAsync(
             usuarioId.Value,
@@ -66,7 +66,7 @@ public class NotificacionesController(
         var usuarioId = ObtenerUsuarioId();
 
         if (usuarioId is null)
-            return Unauthorized(new { message = "Token invalido." });
+            return Unauthorized(new { message = "Token inválido." });
 
         var exito = await notificacionService.MarcarComoLeidaAsync(
             id,
@@ -74,9 +74,9 @@ public class NotificacionesController(
             cancellationToken);
 
         if (!exito)
-            return NotFound(new { message = "Notificacion no encontrada." });
+            return NotFound(new { message = "Notificación no encontrada." });
 
-        return Ok(new { message = "Notificacion marcada como leida." });
+        return Ok(new { message = "Notificación marcada como leída." });
     }
 
     [HttpPatch("leer-todas")]
@@ -86,13 +86,13 @@ public class NotificacionesController(
         var usuarioId = ObtenerUsuarioId();
 
         if (usuarioId is null)
-            return Unauthorized(new { message = "Token invalido." });
+            return Unauthorized(new { message = "Token inválido." });
 
         await notificacionService.MarcarTodasComoLeidasAsync(
             usuarioId.Value,
             cancellationToken);
 
-        return Ok(new { message = "Todas las notificaciones fueron marcadas como leidas." });
+        return Ok(new { message = "Todas las notificaciones fueron marcadas como leídas." });
     }
 
     [AllowAnonymous]
@@ -108,6 +108,29 @@ public class NotificacionesController(
             return Unauthorized(new { message = "Acceso no autorizado." });
         }
 
+        if (request.Evento is not null || request.ClaveEvento is not null)
+        {
+            var fuente = Request.Headers["X-Internal-Service"].ToString();
+            var permitido = fuente switch
+            {
+                "EmpleosYpostulaciones" => request.Evento is "N01" or "N02" or "N03" or "N04" or "N05" or "N06" or "N07" or "N08" or "N09" or "N10" or "N14",
+                "Recomendaciones" => request.Evento == "N10",
+                "Chatbot" => request.Evento is "N12" or "N13",
+                _ => false
+            };
+            if (!permitido) return BadRequest(new { message = "Evento no permitido para este servicio." });
+            if (string.IsNullOrWhiteSpace(request.ClaveEvento)) return BadRequest(new { message = "Falta la clave del evento." });
+            try
+            {
+                var eventoId = await notificacionService.CrearEventoAsync(request.UsuarioId, fuente, request.Evento!,
+                    request.ClaveEvento, request.Mensaje, request.ConversacionId, cancellationToken);
+                return Accepted(new { id = eventoId, message = "Notificación registrada." });
+            }
+            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+            catch (InvalidOperationException ex) when (ex.Message == "El usuario no existe o se encuentra inactivo.")
+            { return NotFound(new { message = "Usuario no disponible." }); }
+        }
+
         var id = await notificacionService.CrearAsync(
             request.UsuarioId,
             request.Tipo,
@@ -115,6 +138,6 @@ public class NotificacionesController(
             request.ConversacionId,
             cancellationToken);
 
-        return Accepted(new { id, message = "Notificacion recibida." });
+        return Accepted(new { id, message = "Notificación recibida." });
     }
 }

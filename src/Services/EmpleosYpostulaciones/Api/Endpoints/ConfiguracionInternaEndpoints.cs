@@ -40,13 +40,21 @@ public static class ConfiguracionInternaEndpoints
 
         grupo.MapPut("/configuracion", async (ConfiguracionProcesamiento solicitud,
             ClaimsPrincipal usuario, HttpRequest req,
-            IConfiguracionOperativaPostulaciones repo, CancellationToken ct) =>
+            IConfiguracionOperativaPostulaciones repo, IRegistroProcesamientoAutonomo registro,
+            NotificacionesPostulaciones notificaciones, CancellationToken ct) =>
         {
             if (!Guid.TryParse(usuario.FindFirst("sub")?.Value, out var usuarioId))
                 return Results.Unauthorized();
             if (!Guid.TryParse(req.Headers["X-Cambio-Operacion-Id"].ToString(), out var operacionId))
                 return Results.Conflict(new { mensaje = "El cambio no está autorizado. Volvé a intentarlo." });
             await repo.GuardarAsync(usuarioId, solicitud, operacionId, ct);
+            try
+            {
+                var (inicio, fin) = ProcesamientoAutonomoService.DiaLocalUtc(DateTime.UtcNow, solicitud.ZonaHoraria);
+                if (await registro.CupoConsumidoAsync(usuarioId, inicio, fin, ct) >= solicitud.LimiteDiario)
+                    await notificaciones.CupoDiarioAsync(usuarioId, inicio, solicitud.LimiteDiario);
+            }
+            catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("No se pudo verificar el cupo: {0}.", ex.GetType().Name); }
             return Results.NoContent();
         });
     }

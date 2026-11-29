@@ -214,9 +214,8 @@ public static class PendientesYPreparacionesEndpoints
                 adelantoDisponible = diagnostico.AdelantoDisponible,
                 modo = await registro.ModoOperativoAsync(usuarioId, ct),
                 cupoDiario = await registro.ObtenerCupoDiarioAsync(usuarioId, ct),
-                intervaloSegundos = Math.Clamp(configuracion.GetValue<int?>("PostulacionesIA:IntervaloSegundos") ??
-                    Math.Clamp(configuracion.GetValue<int?>("PostulacionesIA:IntervaloMinutos") ?? 1, 1, 60) * 60, 10, 3600),
-                intervaloMinutos = Math.Clamp(configuracion.GetValue<int?>("PostulacionesIA:IntervaloMinutos") ?? 1, 1, 60),
+                intervaloSegundos = 60,
+                 intervaloMinutos = 1,
                 oferta = empleo is null ? null : new { empleo.Id, empleo.Titulo, empleo.EmpresaId },
                 integracionHabilitada = configuracion.GetValue<bool>("PostulacionesIA:IntegracionChatbotHabilitada"),
                 procesamientoHabilitado = configuracion.GetValue<bool>("PostulacionesIA:ProcesamientoHabilitado")

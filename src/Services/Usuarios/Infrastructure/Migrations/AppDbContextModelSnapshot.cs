@@ -117,6 +117,13 @@ namespace Infrastructure.Migrations
                     b.Property<Guid?>("ConversacionId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Evento")
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<Guid?>("ReferenciaId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime>("Fecha")
                         .HasColumnType("timestamp with time zone");
 

@@ -6,5 +6,7 @@ public record NotificacionResponse(
     string Tipo,
     string Mensaje,
     bool Leido,
-    DateTime Fecha
+    DateTime Fecha,
+    string? Evento = null,
+    Guid? ReferenciaId = null
 );

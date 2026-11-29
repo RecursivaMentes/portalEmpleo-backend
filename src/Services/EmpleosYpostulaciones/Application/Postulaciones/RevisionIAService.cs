@@ -4,7 +4,7 @@ using Domain.Enums;
 namespace Application.Postulaciones;
 
 public sealed class RevisionIAService(IPendientesYPreparacionesRepository repo,
-    IPreparadorPostulacionesIA preparador)
+    IPreparadorPostulacionesIA preparador, NotificacionesPostulaciones? notificaciones = null)
 {
     public async Task<PreparacionPostulacion?> SolicitarCambiosAsync(
         Guid usuarioId, Guid id, int versionVista, string instrucciones, CancellationToken ct = default)
@@ -58,6 +58,7 @@ public sealed class RevisionIAService(IPendientesYPreparacionesRepository repo,
             vigente.VersionEdicion++;
             vigente.FechaActualizacion = DateTime.UtcNow;
             await repo.GuardarPreparacionAsync(vigente, ct);
+            if (notificaciones is not null) await notificaciones.PreparacionAsync(vigente);
             return vigente;
         }
         catch

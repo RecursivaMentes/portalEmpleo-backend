@@ -11,6 +11,18 @@ public class NotificacionRepository(AppDbContext db) : INotificacionRepository
         Notificacion notificacion,
         CancellationToken cancellationToken = default)
     {
+        if (notificacion.Evento is not null)
+        {
+            // El Id determinista es la clave de idempotencia. Una repetición no
+            // cambia la fecha, el contenido ni el estado leído de la notificación original.
+            await db.Database.ExecuteSqlInterpolatedAsync($@"INSERT INTO notificaciones
+                (""Id"", ""UsuarioId"", ""ConversacionId"", ""Tipo"", ""Evento"", ""ReferenciaId"", ""Mensaje"", ""Leido"", ""Fecha"")
+                VALUES ({notificacion.Id}, {notificacion.UsuarioId}, CAST({notificacion.ConversacionId} AS uuid),
+                    {notificacion.Tipo.ToString()}, {notificacion.Evento}, CAST({notificacion.ReferenciaId} AS uuid), {notificacion.Mensaje}, {notificacion.Leido}, {notificacion.Fecha})
+                ON CONFLICT (""Id"") DO UPDATE SET ""ReferenciaId"" = EXCLUDED.""ReferenciaId""
+                WHERE notificaciones.""ReferenciaId"" IS NULL AND EXCLUDED.""ReferenciaId"" IS NOT NULL", cancellationToken);
+            return;
+        }
         await db.Notificaciones.AddAsync(notificacion, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
     }

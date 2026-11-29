@@ -5,7 +5,7 @@ namespace Application.Postulaciones;
 
 public class PostulacionService(IPostulacionRepository repository, ICvValidationClient cvValidation,
     IPerfilLaboralValidationClient perfilValidation, IConsultasProcesamientoInterno? validacionInterna = null,
-    ICopiaHistoricaCv? copiaHistorica = null)
+    ICopiaHistoricaCv? copiaHistorica = null, NotificacionesPostulaciones? notificaciones = null)
 {
     public async Task<Postulacion> CrearAsync(
         CrearPostulacionRequest request,
@@ -15,6 +15,7 @@ public class PostulacionService(IPostulacionRepository repository, ICvValidation
         await ValidarInicioManualAsync(request.UsuarioId, request.EmpleoId, cancellationToken);
         var creada = await ValidarYConstruirAsync(request, token, cancellationToken);
         await repository.AgregarAsync(creada, cancellationToken);
+        if (notificaciones is not null) await notificaciones.EnviadaAsync(creada, false);
         return creada;
     }
 

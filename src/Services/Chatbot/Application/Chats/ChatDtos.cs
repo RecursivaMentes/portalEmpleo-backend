@@ -10,4 +10,5 @@ public record ChatResponse(Guid Id, TipoChat Tipo, DateTime FechaInicio);
 
 public record MensajeResponse(Guid Id, RolMensaje Rol, string Contenido, DateTime Fecha);
 
-public record EnviarMensajeResponse(MensajeResponse MensajeUsuario, MensajeResponse Respuesta);
+public record EnviarMensajeResponse(MensajeResponse MensajeUsuario, MensajeResponse Respuesta,
+    bool PerfilLaboralModificado = false);

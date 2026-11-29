@@ -159,9 +159,9 @@ public sealed class OrdenamientoPendientesService(
             var prioridad = CalcularPrioridad(compatibilidad, oferta.FechaCierre, preferencias,
                 oferta.FechaAgregado, ahora);
             var motivo = oferta.Estado != EstadoEmpleo.Publicado
-                ? "La oferta ya no esta publicada."
+                ? "La oferta ya no está publicada."
                 : oferta.FechaCierre is { } cierre && cierre <= ahora
-                    ? "La oferta vencio y ya no acepta postulaciones." : null;
+                    ? "La oferta venció y ya no acepta postulaciones." : null;
             return new PendienteOrdenadoResponse(
                 oferta.UsuarioId, oferta.EmpleoId, oferta.FechaAgregado,
                 oferta.Titulo, oferta.FechaCierre, prioridad, compatibilidad)

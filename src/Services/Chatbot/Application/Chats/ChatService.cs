@@ -1,13 +1,15 @@
 using Application.Cvs;
 using Application.Herramientas;
 using Application.Perfil;
+using Application.Notificaciones;
 using Domain.Entities;
 using Domain.Enums;
 
 namespace Application.Chats;
 
 public class ChatService(
-    IChatRepository chats, IAsistenteIA asistente, IPerfilUsuarioClient perfiles, ICvUsuarioClient cvs, OpcionesChat opciones, HerramientasEmpleos empleos)
+    IChatRepository chats, IAsistenteIA asistente, IPerfilUsuarioClient perfiles, ICvUsuarioClient cvs, OpcionesChat opciones, HerramientasEmpleos empleos,
+    IClienteNotificacionesEventos? notificaciones = null)
 {
     /// <summary>Cantidad máxima de mensajes previos que se envían al modelo como contexto.</summary>
     private const int LimiteContexto = 50;
@@ -82,12 +84,30 @@ public class ChatService(
         var contextoPerfil = perfil is null ? null : ContextoPerfil.Construir(perfil);
 
         // Solo se ofrecen herramientas si se pudo leer el perfil: sin él no se podría guardar nada con criterio.
-        IEjecutorHerramientas? herramientas = opciones.HerramientasPerfil && perfil is not null
-            ? new HerramientasCombinadas(new HerramientasPerfil(perfiles, accessToken),
-                new HerramientasCv(cvs, accessToken), empleos)
+        var herramientasPerfil = opciones.HerramientasPerfil && perfil is not null
+            ? new HerramientasPerfil(perfiles, accessToken) : null;
+        IEjecutorHerramientas? herramientas = herramientasPerfil is not null
+            ? new HerramientasCombinadas(herramientasPerfil, new HerramientasCv(cvs, accessToken), empleos)
             : empleos;
 
-        var textoRespuesta = await asistente.ResponderAsync(historial, contextoPerfil, herramientas, cancellationToken);
+        string textoRespuesta;
+        try
+        {
+            textoRespuesta = await asistente.ResponderAsync(historial, contextoPerfil, herramientas, cancellationToken);
+        }
+        finally
+        {
+            // Una herramienta puede haber guardado el perfil aunque falle la respuesta final de IA.
+            if (herramientasPerfil?.PerfilLaboralModificado == true && notificaciones is not null)
+            {
+                try
+                {
+                    await notificaciones.PublicarAsync(usuarioId, "N13", mensajeUsuario.Id.ToString("D"),
+                        "El chatbot actualizó tu perfil laboral.", chatId);
+                }
+                catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("No se publicó N13: {0}.", ex.GetType().Name); }
+            }
+        }
 
         var respuesta = new Mensaje
         {
@@ -101,7 +121,8 @@ public class ChatService(
 
         await chats.AddMensajesAsync([mensajeUsuario, respuesta], cancellationToken);
 
-        return new EnviarMensajeResponse(ToResponse(mensajeUsuario), ToResponse(respuesta));
+        return new EnviarMensajeResponse(ToResponse(mensajeUsuario), ToResponse(respuesta),
+            herramientasPerfil?.PerfilLaboralModificado == true);
     }
 
     private static MensajeResponse ToResponse(Mensaje m) => new(m.Id, m.Rol, m.Contenido, m.Fecha);
