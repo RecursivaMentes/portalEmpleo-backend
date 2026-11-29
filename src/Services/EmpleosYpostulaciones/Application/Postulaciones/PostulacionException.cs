@@ -43,8 +43,17 @@ public sealed class PostulacionException : Exception
     public static PostulacionException TrabajoIaActivo() =>
         new("TRABAJO_IA_ACTIVO", "Hay una preparación de IA en curso o pendiente de revisión para esta oferta. Detenela o cancelala antes de quitar la oferta.");
 
+    public static PostulacionException OfertaDescartada() =>
+        new("OFERTA_DESCARTADA", "Marcaste esta oferta como no interesante para el agente. No se enviará automáticamente.");
+
     public static PostulacionException PendienteRetirado() =>
         new("PENDIENTE_RETIRADO", "Esta oferta ya no está en tus pendientes. No se enviará automáticamente.");
+
+    public static PostulacionException PreparacionEnCursoOferta() =>
+        new("PREPARACION_EN_CURSO_OFERTA", "Ya existe una preparación de IA para esta oferta. Revisala o cancelala antes de postularte manualmente.");
+
+    public static PostulacionException EliminarPostulacionActiva() =>
+        new("ELIMINAR_POSTULACION_ACTIVA", "Retirá la postulación antes de eliminarla.");
 
     public static PostulacionException PreparacionDuplicada() =>
         new("PREPARACION_DUPLICADA", "Ya existe una preparacion pendiente para esta oferta.");
@@ -73,6 +82,9 @@ public sealed class PostulacionException : Exception
         new("SESION_NO_VALIDA", "La sesion no permite validar los datos externos.");
     public static PostulacionException OrdenamientoNoDisponible(Exception? ex = null) =>
         new("ORDENAMIENTO_NO_DISPONIBLE", "No se pudo consultar el ordenamiento de postulaciones.", ex);
+    public static PostulacionException OfertaEnEspera() =>
+        new("OFERTA_EN_ESPERA", "Esta oferta tiene una espera temporal antes de volver a seleccionarse automáticamente.");
+
     public static PostulacionException LimiteDiarioAlcanzado() =>
         new("LIMITE_DIARIO_ALCANZADO", "Se alcanzó el límite diario de preparaciones o envíos autónomos.");
     public static PostulacionException EstadoInvalido() =>

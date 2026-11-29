@@ -11,9 +11,18 @@ public sealed class PreparacionesService(
     // un procesador que pueda completar o liberar la ejecucion reservada.
     public async Task<PreparacionPostulacion> RegistrarInicioAsync(
         Guid usuarioId, Guid empleoId, OrigenPreparacionPostulacion origen,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? fuenteOferta = null, string? modoEjecucion = null)
     {
         if (usuarioId == Guid.Empty || empleoId == Guid.Empty || !Enum.IsDefined(origen))
+            throw PostulacionException.DatosInvalidos();
+        if (origen == OrigenPreparacionPostulacion.IniciativaIA)
+        {
+            fuenteOferta ??= PreparacionPostulacion.FuentePendientes;
+            if (fuenteOferta is not (PreparacionPostulacion.FuentePendientes or PreparacionPostulacion.FuenteRecomendaciones) ||
+                (modoEjecucion is not null && !ProcesamientoAutonomoService.Permitido(modoEjecucion)))
+                throw PostulacionException.DatosInvalidos();
+        }
+        else if (fuenteOferta is not null || modoEjecucion is not null)
             throw PostulacionException.DatosInvalidos();
         var oferta = await postulaciones.ObtenerEmpleoAsync(empleoId, ct);
         if (oferta is null) throw PostulacionException.OfertaNoEncontrada();
@@ -34,6 +43,8 @@ public sealed class PreparacionesService(
             UsuarioId = usuarioId,
             EmpleoId = empleoId,
             Origen = origen,
+            FuenteOferta = fuenteOferta,
+            ModoEjecucion = modoEjecucion,
             Estado = EstadoPreparacionPostulacion.Preparando,
             FechaCreacion = ahora,
             FechaActualizacion = ahora
@@ -42,6 +53,19 @@ public sealed class PreparacionesService(
         await repository.AgregarPreparacionAsync(preparacion, ct);
         return preparacion;
     }
+
+    public async Task ValidarSinPostulacionAsync(Guid usuarioId, Guid empleoId, CancellationToken ct = default)
+    {
+        if (usuarioId == Guid.Empty || empleoId == Guid.Empty) throw PostulacionException.DatosInvalidos();
+        if (await postulaciones.ExistePostulacionAsync(usuarioId, empleoId, ct))
+            throw PostulacionException.Duplicada();
+    }
+
+    public Task<PreparacionPostulacion?> ObtenerUltimoResultadoAsync(Guid usuarioId, CancellationToken ct = default) =>
+        repository.ObtenerUltimoResultadoAsync(usuarioId, ct);
+
+    public Task<PreparacionPostulacion?> ObtenerUltimaAsync(Guid usuarioId, CancellationToken ct = default) =>
+        repository.ObtenerUltimaPreparacionAsync(usuarioId, ct);
 
     public Task<List<PreparacionPostulacion>> ListarAsync(Guid usuarioId, CancellationToken ct = default) =>
         repository.ListarPreparacionesAsync(usuarioId, ct);
@@ -57,7 +81,7 @@ public sealed class PreparacionesService(
     }
 
     public async Task<PreparacionPostulacion?> CancelarAsync(
-        Guid id, Guid usuarioId, CancellationToken ct = default)
+        Guid id, Guid usuarioId, CancellationToken ct = default, bool quitarPendiente = false, bool excluirOferta = false)
     {
         if (id == Guid.Empty || usuarioId == Guid.Empty)
             throw PostulacionException.DatosInvalidos();
@@ -84,7 +108,7 @@ public sealed class PreparacionesService(
         }
         preparacion.FechaActualizacion = DateTime.UtcNow;
         preparacion.VersionEdicion++;
-        await repository.GuardarCancelacionAsync(preparacion, ct);
+        await repository.GuardarCancelacionAsync(preparacion, quitarPendiente, excluirOferta, ct);
         return preparacion;
     }
 }

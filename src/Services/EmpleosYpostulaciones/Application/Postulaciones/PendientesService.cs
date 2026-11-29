@@ -33,6 +33,31 @@ public sealed class PendientesService(
         return pendiente;
     }
 
+    public Task<bool> GuardarOrdenManualAsync(Guid usuarioId, IReadOnlyList<Guid> ids, CancellationToken ct = default)
+    {
+        if (usuarioId == Guid.Empty || ids is null || ids.Any(x => x == Guid.Empty) || ids.Distinct().Count() != ids.Count)
+            throw PostulacionException.DatosInvalidos();
+        return repository.GuardarOrdenManualAsync(usuarioId, ids, ct);
+    }
+
+    public Task<List<Guid>> ListarDescartadasAsync(Guid usuarioId, CancellationToken ct = default)
+    {
+        if (usuarioId == Guid.Empty) throw PostulacionException.DatosInvalidos();
+        return repository.ListarDescartadasAsync(usuarioId, ct);
+    }
+
+    public Task DescartarOfertaAsync(Guid usuarioId, Guid empleoId, CancellationToken ct = default)
+    {
+        if (usuarioId == Guid.Empty || empleoId == Guid.Empty) throw PostulacionException.DatosInvalidos();
+        return repository.DescartarOfertaAsync(usuarioId, empleoId, ct);
+    }
+
+    public Task RestaurarOfertaAsync(Guid usuarioId, Guid empleoId, CancellationToken ct = default)
+    {
+        if (usuarioId == Guid.Empty || empleoId == Guid.Empty) throw PostulacionException.DatosInvalidos();
+        return repository.RestaurarOfertaAsync(usuarioId, empleoId, ct);
+    }
+
     public Task<List<EmpleoPendiente>> ListarAsync(Guid usuarioId, CancellationToken ct = default) =>
         repository.ListarPendientesAsync(usuarioId, ct);
 

@@ -12,11 +12,16 @@ public class PreparacionPostulacion
     public Guid? CvId { get; set; }
     public string? TextoPresentacion { get; set; }
     public OrigenPreparacionPostulacion Origen { get; set; }
+    public const string FuentePendientes = "Pendientes";
+    public const string FuenteRecomendaciones = "Recomendaciones";
+    public string? FuenteOferta { get; set; }
     public EstadoPreparacionPostulacion Estado { get; set; } = EstadoPreparacionPostulacion.Preparando;
     public Guid? PostulacionId { get; set; }
     public string? ModoEjecucion { get; set; }
     public bool ContabilizadaEnCupo { get; set; }
     public DateTime? FechaContabilizacionUtc { get; set; }
+    // Solo limita una nueva selección autónoma, nunca la solicitud expresa.
+    public DateTime? ReintentarDesdeUtc { get; set; }
     public string? UltimoError { get; set; }
     // Borrador que NO cambia el CV ni la presentacion vigentes hasta la aceptacion.
     public Guid? CvIdPropuesto { get; set; }

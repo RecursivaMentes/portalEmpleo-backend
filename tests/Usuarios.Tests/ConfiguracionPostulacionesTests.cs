@@ -17,7 +17,7 @@ public class ConfiguracionPostulacionesTests
 
         Assert.NotNull(config);
         Assert.Equal("Desactivada", config.Modo);
-        Assert.Equal(60, config.CompatibilidadMinima);
+        Assert.Equal(10, config.CompatibilidadMinima);
         Assert.Equal(5, config.LimiteDiario);
         Assert.Equal(0, repo.Actualizaciones);
     }
@@ -80,7 +80,9 @@ public class ConfiguracionPostulacionesTests
     }
 
     [Theory]
+    [InlineData(-1)]
     [InlineData(0)]
+    [InlineData(9)]
     [InlineData(101)]
     public async Task CompatibilidadFueraDeRango_NoGuarda(int minimo)
     {
@@ -93,7 +95,7 @@ public class ConfiguracionPostulacionesTests
 
     [Theory]
     [InlineData(0)]
-    [InlineData(11)]
+    [InlineData(16)]
     public async Task LimiteFueraDeRango_NoGuarda(int limite)
     {
         var repo = new RepositorioFalso();
@@ -192,5 +194,12 @@ public class ConfiguracionPostulacionesTests
             Actualizaciones++;
             return Task.CompletedTask;
         }
+
+        public Task ActualizarPreferenciasLaboralesAsync(Guid usuarioId, string preferenciasJson,
+            CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task<bool> UpdatePasswordIfUnchangedAsync(Guid userId, string currentPasswordHash,
+            string newPasswordHash, CancellationToken cancellationToken = default)
+            => Task.FromResult(false);
     }
 }

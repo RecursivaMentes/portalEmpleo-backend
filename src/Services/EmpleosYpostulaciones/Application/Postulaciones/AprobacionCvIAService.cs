@@ -34,6 +34,7 @@ public sealed class AprobacionCvIAService(
         }
         try
         {
+            var config = await consultas.ConfiguracionAsync(usuarioId, ct);
             var cv = await aplicacion.AplicarAsync(prep.Id, usuarioId, prep.CvId,
                 prep.CvNuevoIAPropuesto, prep.CvTituloIAPropuesto, prep.CvTextoIAPropuesto,
                 prep.CvVersionIAOriginal, ct);
@@ -46,13 +47,24 @@ public sealed class AprobacionCvIAService(
             // El cupo asistido se contabiliza con bloqueo en PostgreSQL DESPUES de
             // resolver la aprobación, nunca antes de guardar el CV.
             prep.VersionEdicion++;
-            prep.Estado = EstadoPreparacionPostulacion.PendienteAprobacion;
+            prep.Estado = ProcesamientoAutonomoService.EnvioSinAprobacionPermitido(config?.Modo)
+                ? EstadoPreparacionPostulacion.Enviando : EstadoPreparacionPostulacion.PendienteAprobacion;
             prep.FechaActualizacion = DateTime.UtcNow;
             await repositorio.GuardarPreparacionAsync(prep, ct);
-            // La aprobacion de CV NO autoriza envio en Asistida ni Desactivada.
-            var config = await consultas.ConfiguracionAsync(usuarioId, ct);
+            async Task<PreparacionPostulacion> DejarRevisionAsync()
+            {
+                if (prep.Estado == EstadoPreparacionPostulacion.Enviando)
+                {
+                    prep.Estado = EstadoPreparacionPostulacion.PendienteAprobacion;
+                    prep.FechaActualizacion = DateTime.UtcNow;
+                    await repositorio.GuardarPreparacionAsync(prep, ct);
+                }
+                return prep;
+            }
+            // La aprobación de CV NO autoriza envío en Asistida ni Desactivada.
             if (prep.Origen == OrigenPreparacionPostulacion.IniciativaIA &&
-                prep.ModoEjecucion == "Asistida" && !prep.ContabilizadaEnCupo)
+                prep.ModoEjecucion == "Asistida" && !prep.ContabilizadaEnCupo &&
+                prep.Estado == EstadoPreparacionPostulacion.PendienteAprobacion)
             {
                 var (i, f) = ProcesamientoAutonomoService.DiaLocalUtc(DateTime.UtcNow,
                     config?.ZonaHoraria);
@@ -73,19 +85,16 @@ public sealed class AprobacionCvIAService(
             // iniciado por la IA debe revalidar cupo, compatibilidad y exclusiones.
             if (prep.Origen == OrigenPreparacionPostulacion.IniciativaIA)
             {
-                if (config.LimiteDiario is < 1 or > 10 ||
-                    config.CompatibilidadMinima is < 1 or > 100) return prep;
+                if (config.LimiteDiario is < 1 or > 15 ||
+                    config.CompatibilidadMinima is < 0 or > 100) return await DejarRevisionAsync();
                 var (inicio, fin) = ProcesamientoAutonomoService.DiaLocalUtc(DateTime.UtcNow, config.ZonaHoraria);
-                if (await registro.CupoConsumidoAsync(usuarioId, inicio, fin, ct)
-                    >= config.LimiteDiario) return prep;
-                var pendientes = await ordenamiento.ListarInternoAsync(usuarioId, ct);
-                var ofertaPendiente = pendientes.FirstOrDefault(x => x.EmpleoId == prep.EmpleoId);
-                if (ofertaPendiente?.Compatibilidad is not { } score ||
-                    score < config.CompatibilidadMinima) return prep;
+                if (!prep.ContabilizadaEnCupo && await registro.CupoConsumidoAsync(usuarioId, inicio, fin, ct)
+                    >= config.LimiteDiario) return await DejarRevisionAsync();
+                if (!await ordenamiento.SigueSeleccionableAsync(usuarioId, prep.EmpleoId, prep.FuenteOferta,
+                    config.CompatibilidadMinima, ct)) return await DejarRevisionAsync();
                 var oferta = await registro.ObtenerOfertaAsync(prep.EmpleoId, ct);
-                if (oferta is null ||
-                    ProcesamientoAutonomoService.Excluida(oferta, config.Preferencias?.Exclusiones))
-                    return prep;
+                if (oferta is null || !ProcesamientoAutonomoService.Elegible(oferta, config.Preferencias,
+                    prep.FuenteOferta, DateTime.UtcNow)) return await DejarRevisionAsync();
             }
             var postulacion = await postulaciones.ValidarYConstruirInternoAsync(
                 new CrearPostulacionRequest(usuarioId, prep.EmpleoId,
@@ -117,12 +126,28 @@ public sealed class AprobacionCvIAService(
                 prep.FechaActualizacion = DateTime.UtcNow;
                 await repositorio.GuardarPreparacionAsync(prep, CancellationToken.None);
             }
+            await RecuperarEnvioAsync(id, usuarioId);
             throw;
         }
         catch
         {
-            // El resultado remoto puede haber quedado confirmado. NO retroceder ni
-            // repetir con otra operacion. El recuperador usa el mismo Id idempotente.
+            // Si el CV remoto no quedó confirmado, el recuperador conserva la misma operación idempotente.
+            await RecuperarEnvioAsync(id, usuarioId);
             throw;
-        }    }
+        }
+    }
+
+    private async Task RecuperarEnvioAsync(Guid id, Guid usuarioId)
+    {
+        try
+        {
+            var vigente = await repositorio.ObtenerEstadoVigenteAsync(id, usuarioId, CancellationToken.None);
+            if (vigente?.Estado != EstadoPreparacionPostulacion.Enviando || vigente.PostulacionId.HasValue) return;
+            vigente.Estado = EstadoPreparacionPostulacion.PendienteAprobacion;
+            vigente.UltimoError = "No se pudo completar el envío. Revisá la preparación.";
+            vigente.FechaActualizacion = DateTime.UtcNow;
+            await repositorio.GuardarPreparacionAsync(vigente, CancellationToken.None);
+        }
+        catch { /* Se recuperará en el ciclo de reconciliación. */ }
+    }
 }

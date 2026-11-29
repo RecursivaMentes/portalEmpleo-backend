@@ -66,8 +66,11 @@ public class AnalisisOfertasService
 
     // Consultas autenticadas entre microservicios; no dependen del JWT del usuario.
     public async Task<List<CompatibilidadResponse>?> AnalizarInternoAsync(
-        Guid usuarioId, string claveInterna, CancellationToken ct = default)
+        Guid usuarioId, string claveInterna, CancellationToken ct = default,
+        int? compatibilidadMinima = null, IReadOnlySet<Guid>? empleosSolicitados = null)
     {
+        if (compatibilidadMinima is < 0 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(compatibilidadMinima));
         var perfil = await _usuariosClient.ObtenerPerfilInternoAsync(usuarioId, claveInterna, ct);
         if (perfil is null) return null;
         var habilidades = perfil.Habilidades
@@ -77,6 +80,7 @@ public class AnalisisOfertasService
         var resultados = new List<CompatibilidadResponse>();
         foreach (var empleo in empleos)
         {
+            if (empleosSolicitados is not null && !empleosSolicitados.Contains(empleo.Id)) continue;
             if (string.IsNullOrWhiteSpace(empleo.Requisitos)) continue;
             var resultado = _compatibilidadService.Analizar(new AnalizarCompatibilidadRequest
             {
@@ -84,7 +88,8 @@ public class AnalisisOfertasService
                 Habilidades = habilidades, Requisitos = empleo.Requisitos
             });
             resultado.Titulo = empleo.Titulo;
-            resultados.Add(resultado);
+            if (!compatibilidadMinima.HasValue || resultado.Score >= compatibilidadMinima.Value)
+                resultados.Add(resultado);
         }
         return resultados.OrderByDescending(x => x.Score).ToList();
     }

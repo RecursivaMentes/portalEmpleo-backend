@@ -34,6 +34,14 @@ public sealed class ConsultasAutonomasHttpClient(IHttpClientFactory fabrica, ICo
         return respuesta;
     }
 
+    public async Task<List<Guid>> UsuariosLegadosHabilitadosAsync(CancellationToken ct = default)
+    {
+        using var respuesta = await ConsultarAsync("UsuariosOrdenPendientes", "/internal/usuarios/postulaciones/habilitadas", ct);
+        respuesta.EnsureSuccessStatusCode();
+        return await respuesta.Content.ReadFromJsonAsync<List<Guid>>(cancellationToken: ct)
+            ?? throw new System.Text.Json.JsonException("Lista interna de usuarios vacía.");
+    }
+
     public async Task<ConfiguracionProcesamiento?> ConfiguracionAsync(Guid usuarioId,
         CancellationToken ct = default)
     {
@@ -67,25 +75,43 @@ public sealed class ConsultasAutonomasHttpClient(IHttpClientFactory fabrica, ICo
         return respuesta.StatusCode == HttpStatusCode.NoContent;
     }
 
-    public async Task<DatosExternosOrdenamiento> ObtenerInternoAsync(Guid usuarioId,
-        CancellationToken ct = default)
+    public Task<DatosExternosOrdenamiento> ObtenerInternoAsync(Guid usuarioId,
+        CancellationToken ct = default) => ObtenerInternoAsync(usuarioId, null, ct);
+
+    public Task<DatosExternosOrdenamiento> ObtenerInternoAsync(Guid usuarioId, int compatibilidadMinima,
+        CancellationToken ct = default) => ObtenerInternoAsync(usuarioId, (int?)compatibilidadMinima, ct);
+
+    public Task<DatosExternosOrdenamiento> ObtenerPuntajesPendientesAsync(Guid usuarioId, List<Guid> ids, CancellationToken ct = default) =>
+        ObtenerInternoAsync(usuarioId, null, ct, ids);
+
+    private async Task<DatosExternosOrdenamiento> ObtenerInternoAsync(Guid usuarioId, int? compatibilidadMinima,
+        CancellationToken ct, List<Guid>? ids = null)
     {
         var configuracion = await ConfiguracionAsync(usuarioId, ct)
             ?? throw new InvalidOperationException("Cuenta no disponible para ordenamiento interno.");
-        using var respuesta = await ConsultarAsync("RecomendacionesOrdenPendientes",
-            $"/internal/recomendaciones/usuarios/{usuarioId}/analizar", ct);
-        List<CompatibilidadInterna> resultados = [];
-        if (respuesta.StatusCode != HttpStatusCode.NotFound)
+        var ruta = $"/internal/recomendaciones/usuarios/{usuarioId}/analizar";
+        if (compatibilidadMinima.HasValue)
+            ruta += $"?compatibilidadMinima={compatibilidadMinima.Value}";
+        using var solicitudPendientes = ids is null ? null : CrearSolicitud(
+            $"/internal/recomendaciones/usuarios/{usuarioId}/analizar-pendientes", opciones);
+        if (solicitudPendientes is not null)
         {
-            try { respuesta.EnsureSuccessStatusCode(); }
-            catch (HttpRequestException ex)
-            {
-                throw new ServicioDependienteException("Recomendaciones",
-                    "No fue posible consultar las compatibilidades.", ex);
-            }
-            resultados = await respuesta.Content.ReadFromJsonAsync<List<CompatibilidadInterna>>(
-                cancellationToken: ct) ?? throw new System.Text.Json.JsonException("Compatibilidades vacias.");
+            solicitudPendientes.Method = HttpMethod.Post;
+            solicitudPendientes.Content = JsonContent.Create(ids);
         }
+        using var respuesta = solicitudPendientes is null
+            ? await ConsultarAsync("RecomendacionesOrdenPendientes", ruta, ct)
+            : await fabrica.CreateClient("RecomendacionesOrdenPendientes").SendAsync(solicitudPendientes, ct);
+        // Un 404 no es una lista de recomendaciones vacia. Puede indicar que
+        // el perfil interno o la ruta no estan disponibles.
+        try { respuesta.EnsureSuccessStatusCode(); }
+        catch (HttpRequestException ex)
+        {
+            throw new ServicioDependienteException("Recomendaciones",
+                $"No fue posible consultar las compatibilidades (HTTP {(int)respuesta.StatusCode}).", ex);
+        }
+        var resultados = await respuesta.Content.ReadFromJsonAsync<List<CompatibilidadInterna>>(
+            cancellationToken: ct) ?? throw new System.Text.Json.JsonException("Compatibilidades vacias.");
         var pref = configuracion.Preferencias;
         return new DatosExternosOrdenamiento(
             configuracion.OrdenPendientes ?? "Prioridad",

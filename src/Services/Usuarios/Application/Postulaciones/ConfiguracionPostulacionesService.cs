@@ -97,11 +97,11 @@ public sealed class ConfiguracionPostulacionesService(IUsuarioRepository usuario
         else if (string.Equals(modo, "Desactivada", StringComparison.OrdinalIgnoreCase)) modo = "Desactivada";
         else throw new ValidationException("El modo debe ser Automatica, Asistida o Desactivada.");
 
-        if (solicitud.CompatibilidadMinima is < 1 or > 100)
-            throw new ValidationException("La compatibilidad mínima debe estar entre 1 y 100 %.");
+        if (solicitud.CompatibilidadMinima is < 10 or > 100)
+            throw new ValidationException("La compatibilidad mínima para recomendaciones debe estar entre 10 y 100 %.");
 
-        if (solicitud.LimiteDiario is < 1 or > 10)
-            throw new ValidationException("El límite diario debe estar entre 1 y 10.");
+        if (solicitud.LimiteDiario is < 1 or > 15)
+            throw new ValidationException("El límite diario debe estar entre 1 y 15.");
 
         // Omitir preferencias en el PUT conserva las preferencias ya guardadas.
         var preferencias = solicitud.Preferencias ?? anteriores ?? PreferenciasLaborales.Vacias();
@@ -125,7 +125,8 @@ public sealed class ConfiguracionPostulacionesService(IUsuarioRepository usuario
             "fechacierre" => "FechaCierre",
             "antiguos" => "Antiguos",
             "recientes" => "Recientes",
-            _ => throw new ValidationException("El orden debe ser Prioridad, Compatibilidad, FechaCierre, Antiguos o Recientes.")
+            "manual" => "Manual",
+            _ => throw new ValidationException("El orden debe ser Prioridad, Compatibilidad, FechaCierre, Antiguos, Recientes o Manual.")
         };
 
         var zona = string.IsNullOrWhiteSpace(solicitud.ZonaHoraria)

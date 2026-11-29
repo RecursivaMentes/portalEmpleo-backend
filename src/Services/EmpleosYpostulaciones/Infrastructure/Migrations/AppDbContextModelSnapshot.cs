@@ -137,6 +137,9 @@ namespace Infrastructure.Migrations
                     b.Property<DateTime>("FechaAgregado")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int?>("PosicionManual")
+                        .HasColumnType("integer");
+
                     b.HasKey("UsuarioId", "EmpleoId");
 
                     b.HasIndex("EmpleoId");
@@ -180,6 +183,24 @@ namespace Infrastructure.Migrations
                     b.ToTable("intentos_postulacion_ia", (string)null);
                 });
 
+            modelBuilder.Entity("Domain.Entities.OfertaDescartada", b =>
+                {
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("EmpleoId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("FechaUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("UsuarioId", "EmpleoId");
+
+                    b.HasIndex("EmpleoId");
+
+                    b.ToTable("ofertas_descartadas", (string)null);
+                });
+
             modelBuilder.Entity("Domain.Entities.Postulacion", b =>
                 {
                     b.Property<Guid>("Id")
@@ -210,6 +231,10 @@ namespace Infrastructure.Migrations
 
                     b.Property<DateTime>("FechaPostulacion")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FuenteOferta")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
 
                     b.Property<string>("HistorialEstadosJson")
                         .IsRequired()
@@ -244,7 +269,8 @@ namespace Infrastructure.Migrations
                     b.HasIndex("EmpleoId");
 
                     b.HasIndex("UsuarioId", "EmpleoId")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("\"Estado\" <> 'Retirada'");
 
                     b.ToTable("postulaciones", (string)null);
                 });
@@ -298,6 +324,10 @@ namespace Infrastructure.Migrations
                     b.Property<DateTime>("FechaCreacion")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("FuenteOferta")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
                     b.Property<string>("ModoEjecucion")
                         .HasMaxLength(25)
                         .HasColumnType("character varying(25)");
@@ -309,6 +339,9 @@ namespace Infrastructure.Migrations
 
                     b.Property<Guid?>("PostulacionId")
                         .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ReintentarDesdeUtc")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("TextoPresentacion")
                         .HasMaxLength(4000)
@@ -368,6 +401,15 @@ namespace Infrastructure.Migrations
                 });
 
             modelBuilder.Entity("Domain.Entities.EmpleoPendiente", b =>
+                {
+                    b.HasOne("Domain.Entities.Empleo", null)
+                        .WithMany()
+                        .HasForeignKey("EmpleoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Domain.Entities.OfertaDescartada", b =>
                 {
                     b.HasOne("Domain.Entities.Empleo", null)
                         .WithMany()

@@ -1,3 +1,4 @@
+using PortalEmpleo.Shared.Authentication;
 using System.Text.Json.Serialization;
 using Application.Empleos;
 using Application.Postulaciones;
@@ -24,6 +25,7 @@ builder.Services.AddScoped<PendientesService>();
 builder.Services.AddScoped<PreparacionesService>();
 builder.Services.AddScoped<RevisionPreparacionesService>();
 builder.Services.AddScoped<OrdenamientoPendientesService>();
+builder.Services.AddSingleton<DiagnosticoAgentePostulaciones>();
 builder.Services.AddScoped<ProcesamientoAutonomoService>();
 builder.Services.AddScoped<SolicitudUsuarioIAService>();
 builder.Services.AddScoped<AprobacionCvIAService>();
@@ -132,6 +134,10 @@ builder.Services
                 NameClaimType = "sub",
                 RoleClaimType = "role"
             };
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context => { context.Token = AuthenticatedToken.Read(context.Request); return Task.CompletedTask; }
+        };
     });
 
 builder.Services.AddAuthorization();
@@ -140,9 +146,10 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("Frontend", policy =>
     {
-        policy.WithOrigins("http://localhost:5173")
+        policy.WithOrigins(builder.Configuration["Frontend:Origin"] ?? "http://localhost:5173")
               .AllowAnyHeader()
-              .AllowAnyMethod();
+              .AllowAnyMethod()
+              .AllowCredentials();//para cookie
     });
 });
 
@@ -159,6 +166,7 @@ app.UseHttpsRedirection();
 
 app.UseCors("Frontend");
 
+app.UseCookieCsrfProtection(builder.Configuration);
 app.UseAuthentication();
 app.UseAuthorization();
 

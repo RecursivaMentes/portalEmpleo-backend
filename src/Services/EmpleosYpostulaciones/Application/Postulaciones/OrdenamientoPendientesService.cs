@@ -7,7 +7,7 @@ public sealed record OfertaPendienteDatos(
     Guid UsuarioId, Guid EmpleoId, DateTime FechaAgregado,
     string Titulo, DateTime? FechaCierre, string? Ubicacion,
     ModalidadTrabajo Modalidad, TipoContrato TipoContrato, decimal? SalarioMin,
-    EstadoEmpleo Estado = EstadoEmpleo.Publicado);
+    EstadoEmpleo Estado = EstadoEmpleo.Publicado, int? PosicionManual = null);
 
 public sealed record PreferenciasParaPrioridad(
     List<string>? PuestosInteres,
@@ -28,9 +28,14 @@ public sealed record PendienteOrdenadoResponse(
 {
     public bool Disponible { get; init; } = true;
     public string? MotivoNoDisponible { get; init; }
+    public bool OrdenManualActivo { get; init; }
+    public int? PosicionManual { get; init; }
+    public DateTime? ReintentarDesdeUtc { get; init; }
     public Guid? PreparacionId { get; init; }
     public string? EstadoPreparacion { get; init; }
 }
+
+public sealed record CandidatoPostulacionIA(Guid EmpleoId, decimal Compatibilidad, string FuenteOferta);
 
 public interface IOrdenamientoPendientesRepository
 {
@@ -69,6 +74,60 @@ public sealed class OrdenamientoPendientesService(
             Ordenar(ofertas, await internos.ObtenerInternoAsync(usuarioId, ct), DateTime.UtcNow), ct);
     }
 
+    public async Task<List<CandidatoPostulacionIA>> ListarCandidatosInternosAsync(Guid usuarioId,
+        int compatibilidadMinima, CancellationToken ct = default, string? fuente = null, ConfiguracionProcesamiento? configuracion = null)
+    {
+        if (internos is null) throw new InvalidOperationException("Ordenamiento interno no configurado.");
+        if (compatibilidadMinima is < 0 or > 100) throw PostulacionException.DatosInvalidos();
+        var guardadas = await pendientes.ObtenerPendientesAsync(usuarioId, ct);
+        if (fuente == PreparacionPostulacion.FuentePendientes && guardadas.Count == 0) return [];
+        // Los puntajes de pendientes se usan para ordenar, nunca para aplicar un mínimo.
+        var datos = fuente == PreparacionPostulacion.FuentePendientes && configuracion?.OrdenPendientes == "Manual"
+            ? new DatosExternosOrdenamiento("Manual", null, new Dictionary<Guid, decimal>())
+            : fuente == PreparacionPostulacion.FuentePendientes
+                ? await internos.ObtenerPuntajesPendientesAsync(usuarioId, guardadas.Select(x => x.EmpleoId).Distinct().ToList(), ct)
+            : fuente == PreparacionPostulacion.FuenteRecomendaciones
+                ? await internos.ObtenerInternoAsync(usuarioId, Math.Max(10, compatibilidadMinima), ct)
+                : await internos.ObtenerInternoAsync(usuarioId, ct);
+        var descartadas = preparaciones is null ? new HashSet<Guid>() :
+            (await preparaciones.ListarDescartadasAsync(usuarioId, ct)).ToHashSet();
+        if (preparaciones is not null)
+            descartadas.UnionWith((await preparaciones.ListarOfertasEnEsperaAsync(usuarioId, ct)).Keys);
+        return SeleccionarCandidatos(guardadas, datos, descartadas, compatibilidadMinima, DateTime.UtcNow)
+            .Where(x => fuente is null || x.FuenteOferta == fuente).ToList();
+    }
+
+    // La revalidación de pendientes no depende de Recomendaciones ni de su puntaje.
+    public async Task<bool> SigueSeleccionableAsync(Guid usuarioId, Guid empleoId, string? fuente,
+        int minimo, CancellationToken ct = default)
+    {
+        if (preparaciones is not null && (await preparaciones.ListarDescartadasAsync(usuarioId, ct)).Contains(empleoId))
+            return false;
+        if (fuente != PreparacionPostulacion.FuenteRecomendaciones)
+            return (await pendientes.ObtenerPendientesAsync(usuarioId, ct)).Any(x => x.EmpleoId == empleoId &&
+                x.Estado == EstadoEmpleo.Publicado && (!x.FechaCierre.HasValue || x.FechaCierre > DateTime.UtcNow));
+        if (internos is null) throw new InvalidOperationException("Ordenamiento interno no configurado.");
+        var datos = await internos.ObtenerInternoAsync(usuarioId, Math.Max(10, minimo), ct);
+        return datos.Compatibilidades.TryGetValue(empleoId, out var score) && score >= Math.Max(10, minimo) && score <= 100m;
+    }
+
+    public static List<CandidatoPostulacionIA> SeleccionarCandidatos(
+        IReadOnlyList<OfertaPendienteDatos> guardadas, DatosExternosOrdenamiento datos,
+        IReadOnlySet<Guid> descartadas, int compatibilidadMinima, DateTime ahora)
+    {
+        var idsGuardadas = guardadas.Select(x => x.EmpleoId).ToHashSet();
+        bool ScoreValido(Guid id) => datos.Compatibilidades.TryGetValue(id, out var score) &&
+            score >= Math.Max(10, compatibilidadMinima) && score <= 100m && !descartadas.Contains(id);
+        var candidatos = Ordenar(guardadas, datos, ahora)
+            .Where(x => x.Disponible && !descartadas.Contains(x.EmpleoId))
+            .Select(x => new CandidatoPostulacionIA(x.EmpleoId, x.Compatibilidad ?? 0m,
+                PreparacionPostulacion.FuentePendientes)).ToList();
+        candidatos.AddRange(datos.Compatibilidades.Where(x => !idsGuardadas.Contains(x.Key) && ScoreValido(x.Key))
+            .OrderByDescending(x => x.Value)
+            .Select(x => new CandidatoPostulacionIA(x.Key, x.Value, PreparacionPostulacion.FuenteRecomendaciones)));
+        return candidatos;
+    }
+
     private async Task<List<PendienteOrdenadoResponse>> AdjuntarEstadoAsync(
         Guid usuarioId, List<PendienteOrdenadoResponse> ofertas, CancellationToken ct)
     {
@@ -79,8 +138,13 @@ public sealed class OrdenamientoPendientesService(
                         x.Estado != EstadoPreparacionPostulacion.Enviada)
             .GroupBy(x => x.EmpleoId).ToDictionary(g => g.Key,
                 g => g.OrderByDescending(x => x.FechaCreacion).First());
-        return ofertas.Select(o => trabajos.TryGetValue(o.EmpleoId, out var t)
-            ? o with { PreparacionId = t.Id, EstadoPreparacion = t.Estado.ToString() } : o).ToList();
+        var esperas = await preparaciones.ListarOfertasEnEsperaAsync(usuarioId, ct);
+        return ofertas.Select(o =>
+        {
+            var conEspera = o with { ReintentarDesdeUtc = esperas.TryGetValue(o.EmpleoId, out var fecha) ? fecha : null };
+            return trabajos.TryGetValue(o.EmpleoId, out var t)
+                ? conEspera with { PreparacionId = t.Id, EstadoPreparacion = t.Estado.ToString() } : conEspera;
+        }).ToList();
     }
 
     // Un mismo orden para mostrar la lista y para elegir la siguiente oferta a procesar.
@@ -102,6 +166,8 @@ public sealed class OrdenamientoPendientesService(
                 oferta.UsuarioId, oferta.EmpleoId, oferta.FechaAgregado,
                 oferta.Titulo, oferta.FechaCierre, prioridad, compatibilidad)
             {
+                OrdenManualActivo = datos.OrdenPendientes == "Manual",
+                PosicionManual = oferta.PosicionManual,
                 Disponible = motivo is null,
                 MotivoNoDisponible = motivo
             };
@@ -111,6 +177,8 @@ public sealed class OrdenamientoPendientesService(
         var orden = datos.OrdenPendientes;
         IOrderedEnumerable<PendienteOrdenadoResponse> ordenados = orden switch
         {
+            "Manual" => resultados.OrderBy(x => x.PosicionManual ?? int.MaxValue)
+                .ThenBy(x => x.FechaAgregado).ThenBy(x => x.EmpleoId),
             "Compatibilidad" => resultados
                 .OrderByDescending(x => x.Compatibilidad ?? -1m)
                 .ThenByDescending(x => x.Prioridad)
