@@ -32,6 +32,8 @@ public interface IPendientesYPreparacionesRepository
             .OrderByDescending(x => x.FechaActualizacion).FirstOrDefault();
     async Task<PreparacionPostulacion?> ObtenerUltimaPreparacionAsync(Guid usuarioId, CancellationToken ct = default) =>
         (await ListarPreparacionesAsync(usuarioId, ct)).OrderByDescending(x => x.FechaActualizacion).FirstOrDefault();
+    async Task<int> ContarAprobacionesAsync(Guid usuarioId, CancellationToken ct = default) =>
+        (await ListarPreparacionesAsync(usuarioId, ct)).Count(x => x.Estado is EstadoPreparacionPostulacion.PendienteAprobacion or EstadoPreparacionPostulacion.PendienteAprobacionCv);
     Task<List<PreparacionPostulacion>> ListarPreparacionesAsync(Guid usuarioId, CancellationToken ct = default);
     Task<PreparacionPostulacion?> ObtenerPreparacionAsync(Guid id, Guid usuarioId, CancellationToken ct = default);
     Task<PreparacionPostulacion?> ObtenerEstadoVigenteAsync(Guid id, Guid usuarioId, CancellationToken ct = default) =>

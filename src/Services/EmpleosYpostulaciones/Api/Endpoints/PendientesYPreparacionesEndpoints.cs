@@ -155,6 +155,12 @@ public static class PendientesYPreparacionesEndpoints
             return Results.Ok(new { realizadas, guardadas, descartadas, trabajos });
         });
 
+        grupo.MapGet("/preparaciones/aprobaciones/count", async (ClaimsPrincipal usuario, IPendientesYPreparacionesRepository repo, CancellationToken ct) =>
+        {
+            if (!Guid.TryParse(usuario.FindFirst("sub")?.Value, out var usuarioId)) return Results.Unauthorized();
+            return Results.Ok(new { cantidad = await repo.ContarAprobacionesAsync(usuarioId, ct) });
+        });
+
         grupo.MapGet("/preparaciones/me", async (
             ClaimsPrincipal usuario, PreparacionesService servicio, CancellationToken ct) =>
         {

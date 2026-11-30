@@ -21,4 +21,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Compile Include="../../../Shared/Notificaciones/BandejaEventos.cs" Link="Shared/BandejaEventos.cs" />
+  </ItemGroup>
 </Project>

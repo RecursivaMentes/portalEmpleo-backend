@@ -1,4 +1,4 @@
-﻿using Application.Notificaciones;
+using Application.Notificaciones;
 using Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 using Usuarios.Infrastructure;
@@ -77,15 +77,7 @@ public class NotificacionRepository(AppDbContext db) : INotificacionRepository
         Guid usuarioId,
         CancellationToken cancellationToken = default)
     {
-        var notificaciones = await db.Notificaciones
-            .Where(n => n.UsuarioId == usuarioId && !n.Leido)
-            .ToListAsync(cancellationToken);
-
-        foreach (var notificacion in notificaciones)
-        {
-            notificacion.Leido = true;
-        }
-
-        await db.SaveChangesAsync(cancellationToken);
+        await db.Notificaciones.Where(n => n.UsuarioId == usuarioId && !n.Leido)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(n => n.Leido, true), cancellationToken);
     }
 }

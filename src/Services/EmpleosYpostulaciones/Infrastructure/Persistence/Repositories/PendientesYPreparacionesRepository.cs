@@ -163,6 +163,10 @@ public sealed class PendientesYPreparacionesRepository(AppDbContext db) : IPendi
             x.Estado != EstadoPreparacionPostulacion.Fallida)
             .Select(x => new EstadoOfertaPreparacion(x.Id, x.EmpleoId, x.Estado)).ToListAsync(ct);
 
+    public Task<int> ContarAprobacionesAsync(Guid usuarioId, CancellationToken ct = default) =>
+        db.PreparacionesPostulacion.AsNoTracking().CountAsync(x => x.UsuarioId == usuarioId &&
+            (x.Estado == EstadoPreparacionPostulacion.PendienteAprobacion || x.Estado == EstadoPreparacionPostulacion.PendienteAprobacionCv), ct);
+
     public Task<List<PreparacionPostulacion>> ListarPreparacionesAsync(Guid usuarioId, CancellationToken ct = default) =>
         db.PreparacionesPostulacion.AsNoTracking().Where(x => x.UsuarioId == usuarioId)
             .OrderByDescending(x => x.FechaCreacion).ToListAsync(ct);

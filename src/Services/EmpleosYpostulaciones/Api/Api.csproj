@@ -25,5 +25,10 @@
   <ItemGroup>
     <Compile Include="../../../Shared/Authentication/AuthenticatedToken.cs" Link="Shared/AuthenticatedToken.cs" />
     <Compile Include="../../../Shared/Authentication/CookieCsrfProtection.cs" Link="Shared/CookieCsrfProtection.cs" />
+    <Compile Include="../../../Shared/Disponibilidad/DisponibilidadServicios.cs" Link="Shared/DisponibilidadServicios.cs" />
+    <Compile Include="../../../Shared/TiempoReal/ActualizacionesHub.cs" Link="Shared/ActualizacionesHub.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../../Shared/Notificaciones/EntregaEventosWorker.cs" Link="Shared/EntregaEventosWorker.cs" />
   </ItemGroup>
 </Project>

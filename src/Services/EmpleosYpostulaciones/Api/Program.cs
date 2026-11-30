@@ -1,4 +1,7 @@
 using PortalEmpleo.Shared.Authentication;
+using PortalEmpleo.Shared.Disponibilidad;
+using PortalEmpleo.Shared.Notificaciones;
+using PortalEmpleo.Shared.TiempoReal;
 using System.Text.Json.Serialization;
 using Application.Empleos;
 using Application.Postulaciones;
@@ -12,6 +15,8 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AgregarDisponibilidad<EmpleosYpostulaciones.Infrastructure.AppDbContext>();
+builder.Services.AgregarTiempoReal();
 
 builder.Services.AddOpenApi();
 builder.Services.AddExceptionHandler<PostulacionesExceptionHandler>();
@@ -21,7 +26,8 @@ builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddScoped<EmpleoService>();
 builder.Services.AddScoped<PostulacionService>();
 builder.Services.AddScoped<NotificacionesPostulaciones>();
-builder.Services.AddHttpClient<IClienteNotificacionesEventos, NotificacionesEventosHttpClient>(client =>
+builder.Services.AddScoped<IClienteNotificacionesEventos, NotificacionesEventosHttpClient>();
+builder.Services.AddHttpClient("NotificacionesEntrega", client =>
 {
     client.BaseAddress = new Uri((builder.Configuration["Services:Usuarios:BaseUrl"]
         ?? throw new InvalidOperationException("Falta Services:Usuarios:BaseUrl")).TrimEnd('/') + "/");
@@ -160,7 +166,13 @@ builder.Services.AddCors(options =>
     });
 });
 
+builder.Services.AddSingleton<BandejaEventos>();
+builder.Services.AddHostedService<EntregaEventosWorker>(sp => new EntregaEventosWorker(
+    sp.GetRequiredService<BandejaEventos>(), sp.GetRequiredService<IHttpClientFactory>(),
+    sp.GetRequiredService<ILogger<EntregaEventosWorker>>(), "EmpleosYpostulaciones"));
 var app = builder.Build();
+var canal = app.Services.GetRequiredService<CanalActualizaciones>();
+app.Services.GetRequiredService<DiagnosticoAgentePostulaciones>().Cambio += usuario => canal.Publicar(usuario, "CicloActualizado");
 
 app.UseExceptionHandler();
 
@@ -183,4 +195,6 @@ app.MapPostulacionesEndpoints();
 app.MapPendientesYPreparacionesEndpoints();
 app.MapConfiguracionInternaEndpoints();
 
+app.MapearDisponibilidad();
+app.MapHub<ActualizacionesHub>("/hubs/postulaciones", opciones => opciones.CloseOnAuthenticationExpiration = true).RequireAuthorization();
 app.Run();

@@ -25,7 +25,11 @@ public sealed class DiagnosticoAgentePostulaciones
                 solicitudAdelanto?.TrySetResult(usuarioId) == true;
     }
 
-    public void RegistrarAdelanto(Guid usuarioId, DateTime siguienteUtc) => siguientePorAdelanto[usuarioId] = siguienteUtc;
+    public void RegistrarAdelanto(Guid usuarioId, DateTime siguienteUtc)
+    {
+        siguientePorAdelanto[usuarioId] = siguienteUtc;
+        Cambio?.Invoke(usuarioId);
+    }
 
     public bool PuedeEvaluar(Guid usuarioId)
     {
@@ -75,8 +79,16 @@ public sealed class DiagnosticoAgentePostulaciones
             return ticks == 0 ? null : new DateTime(ticks, DateTimeKind.Utc);
         }
     }
-    public void ProgramarProximoCiclo(DateTime? fechaUtc) => Interlocked.Exchange(ref proximoCicloTicks, fechaUtc?.Ticks ?? 0);
+    public event Action<Guid?>? Cambio;
+    public void ProgramarProximoCiclo(DateTime? fechaUtc)
+    {
+        var nuevo = fechaUtc?.Ticks ?? 0;
+        if (Interlocked.Exchange(ref proximoCicloTicks, nuevo) != nuevo) Cambio?.Invoke(null);
+    }
     public EvaluacionAgente? Obtener(Guid usuarioId) => evaluaciones.GetValueOrDefault(usuarioId);
-    public void Registrar(Guid usuarioId, string estado, string mensaje, int? candidatos = null) =>
+    public void Registrar(Guid usuarioId, string estado, string mensaje, int? candidatos = null)
+    {
         evaluaciones[usuarioId] = new(estado, mensaje, DateTime.UtcNow, candidatos);
+        Cambio?.Invoke(usuarioId);
+    }
 }

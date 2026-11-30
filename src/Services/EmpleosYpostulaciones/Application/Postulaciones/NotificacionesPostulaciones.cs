@@ -81,7 +81,9 @@ public sealed class NotificacionesPostulaciones(IClienteNotificacionesEventos cl
 
     public Task CupoDiarioAsync(Guid usuarioId, DateTime inicioUtc, int limite)
     {
-        var clave = inicioUtc.ToString("yyyy-MM-ddTHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+        // Un aviso por día local y límite configurado; cambiar de 7 a 8 permite un nuevo aviso.
+        var clave = inicioUtc.ToString("yyyy-MM-ddTHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)
+            + ":" + limite.ToString(System.Globalization.CultureInfo.InvariantCulture);
         return PublicarSeguroAsync(usuarioId, "N14", clave,
             $"Alcanzaste el límite diario de {limite} postulaciones del agente. Las postulaciones automáticas se reanudarán cuando haya cupo disponible.");
     }

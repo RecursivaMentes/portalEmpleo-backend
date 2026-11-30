@@ -1,4 +1,5 @@
 using PortalEmpleo.Shared.Authentication;
+using PortalEmpleo.Shared.Disponibilidad;
 using Recomendaciones.Application.Services;
 using Recomendaciones.Api.Endpoints;
 using Recomendaciones.Api.Exceptions;
@@ -8,6 +9,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AgregarDisponibilidad();
 
 builder.Services.AddOpenApi();
 
@@ -111,4 +113,5 @@ app.UseAuthorization();
 app.MapRecomendacionesEndpoints();
 app.MapRecomendacionesInternasEndpoints();
 
+app.MapearDisponibilidad();
 app.Run();

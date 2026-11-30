@@ -1,4 +1,6 @@
 using PortalEmpleo.Shared.Authentication;
+using PortalEmpleo.Shared.Disponibilidad;
+using PortalEmpleo.Shared.Notificaciones;
 using Application.Chats;
 using Application.Postulaciones;
 using Application.Herramientas;
@@ -11,6 +13,7 @@ using Microsoft.IdentityModel.Tokens;
 using System.Text.Json.Serialization;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AgregarDisponibilidad<Chatbot.Infrastructure.AppDbContext>();
 
 // Los enums viajan como texto ("Asistente") y no como número, tanto al recibir como al responder.
 builder.Services.AddControllers()
@@ -130,6 +133,10 @@ builder.Services
 
 builder.Services.AddAuthorization();
 
+builder.Services.AddSingleton<BandejaEventos>();
+builder.Services.AddHostedService<EntregaEventosWorker>(sp => new EntregaEventosWorker(
+    sp.GetRequiredService<BandejaEventos>(), sp.GetRequiredService<IHttpClientFactory>(),
+    sp.GetRequiredService<ILogger<EntregaEventosWorker>>(), "Chatbot"));
 var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
@@ -147,4 +154,5 @@ app.UseAuthorization();
 
 app.MapControllers();
 
+app.MapearDisponibilidad();
 app.Run();

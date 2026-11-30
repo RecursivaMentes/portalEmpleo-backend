@@ -57,20 +57,24 @@ public static class DependencyInjection
         if (!Uri.TryCreate(baseUrl.TrimEnd('/') + "/", UriKind.Absolute, out var baseUri))
             throw new InvalidOperationException($"Servicios:Usuarios:BaseUrl '{baseUrl}' no es una URL válida.");
 
-        services.AddHttpClient<IClienteNotificacionesEventos, NotificacionesEventosHttpClient>(client =>
+        services.AddScoped<IClienteNotificacionesEventos, NotificacionesEventosHttpClient>();
+        services.AddHttpClient("NotificacionesEntrega", client =>
         {
             client.BaseAddress = baseUri;
             client.Timeout = TimeSpan.FromSeconds(3);
         });
 
-        // Timeout corto: si Usuarios no responde pronto, el chat sigue sin el perfil.
-        services.AddSingleton<IPerfilUsuarioClient>(sp => new UsuariosClient(
-            new HttpClient { BaseAddress = baseUri, Timeout = TimeSpan.FromSeconds(10) },
+        // Los clientes de Usuarios comparten configuración y resiliencia de IHttpClientFactory.
+        services.AddHttpClient("UsuariosChatbot", client =>
+        {
+            client.BaseAddress = baseUri;
+            client.Timeout = TimeSpan.FromSeconds(10);
+        });
+        services.AddScoped<IPerfilUsuarioClient>(sp => new UsuariosClient(
+            sp.GetRequiredService<IHttpClientFactory>().CreateClient("UsuariosChatbot"),
             sp.GetRequiredService<ILogger<UsuariosClient>>()));
-
-        // Crear un CV en Usuarios es una escritura simple y rápida: el mismo tiempo de espera alcanza.
-        services.AddSingleton<ICvUsuarioClient>(sp => new CvUsuarioClient(
-            new HttpClient { BaseAddress = baseUri, Timeout = TimeSpan.FromSeconds(10) },
+        services.AddScoped<ICvUsuarioClient>(sp => new CvUsuarioClient(
+            sp.GetRequiredService<IHttpClientFactory>().CreateClient("UsuariosChatbot"),
             sp.GetRequiredService<ILogger<CvUsuarioClient>>()));
     }
 

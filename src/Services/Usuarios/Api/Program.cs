@@ -1,5 +1,7 @@
 using Application.Notificaciones;
 using PortalEmpleo.Shared.Authentication;
+using PortalEmpleo.Shared.Disponibilidad;
+using PortalEmpleo.Shared.TiempoReal;
 using Application.Auth;
 using Application.Cvs;
 using Application.PerfilLaboral;
@@ -15,6 +17,8 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AgregarDisponibilidad<Usuarios.Infrastructure.AppDbContext>();
+builder.Services.AgregarTiempoReal();
 
 builder.Services.AddScoped<ProteccionTrabajoIAFilter>();
 builder.Services.AddControllers(options => options.Filters.AddService<ProteccionTrabajoIAFilter>());
@@ -258,5 +262,7 @@ app.UseAuthorization();
 app.UseRateLimiter();
 app.MapControllers();
 
+app.MapearDisponibilidad();
+app.MapHub<ActualizacionesHub>("/hubs/notificaciones", opciones => opciones.CloseOnAuthenticationExpiration = true).RequireAuthorization();
 app.Run();
 
