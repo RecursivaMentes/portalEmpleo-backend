@@ -10,3 +10,5 @@ public record BuscarEmpleosFiltro(
     decimal? SalarioMin,
     string? Orden
 );
+
+public record PaginaEmpleos(IReadOnlyList<EmpleoResultado> Items, int Total, int Pagina, int PorPagina);

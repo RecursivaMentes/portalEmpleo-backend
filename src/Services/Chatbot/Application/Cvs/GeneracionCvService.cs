@@ -6,7 +6,11 @@ using Application.Notificaciones;
 
 namespace Application.Cvs;
 
-public record GenerarCvRequest(string? Titulo = null, string? PuestoObjetivo = null, bool EsPrincipal = false);
+public record GenerarCvRequest(string? Titulo = null, string? PuestoObjetivo = null, bool EsPrincipal = false)
+{
+    public string? ContextoOferta { get; init; }
+    public string? Indicaciones { get; init; }
+}
 
 public enum MotivoErrorGeneracion
 {
@@ -59,6 +63,8 @@ public partial class GeneracionCvService(
     GeneracionesEnCurso enCurso, IClienteNotificacionesEventos? notificaciones = null)
 {
     public const int MaxLargoPuestoObjetivo = 200;
+    public const int MaxLargoContextoOferta = 3000;
+    public const int MaxLargoIndicaciones = 1000;
 
     private const int MinCaracteresCv = 80;
 
@@ -85,7 +91,8 @@ public partial class GeneracionCvService(
 
             var bruto = await asistente.GenerarTextoAsync(
                 PromptGeneracionCv.Instrucciones,
-                PromptGeneracionCv.ConstruirSolicitud(PromptGeneracionCv.ConstruirDatos(perfil, puestoObjetivo)),
+                PromptGeneracionCv.ConstruirSolicitud(PromptGeneracionCv.ConstruirDatos(perfil, puestoObjetivo),
+                    request.ContextoOferta, request.Indicaciones),
                 cancellationToken);
 
             var cv = LimpiarSalida(bruto, perfil);

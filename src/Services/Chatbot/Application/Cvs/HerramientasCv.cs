@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Application.Herramientas;
+using Domain.Entities;
 
 namespace Application.Cvs;
 
@@ -16,6 +17,8 @@ public class HerramientasCv(ICvUsuarioClient cvs, string accessToken) : IEjecuto
     private const int MaxCaracteresVista = 20_000;
 
     private const int MinLargoFragmento = 3;
+    private readonly Dictionary<Guid, PropuestaCvChat> borradores = new();
+    public IReadOnlyList<PropuestaCvChat> Propuestas => borradores.Values.Where(p => p.TextoOriginal != p.TextoPropuesto).ToList();
 
     public IReadOnlyList<DefinicionHerramienta> Definiciones { get; } =
     [
@@ -29,7 +32,7 @@ public class HerramientasCv(ICvUsuarioClient cvs, string accessToken) : IEjecuto
             "cv_id"),
 
         Def("reemplazar_texto_cv",
-            "Reemplaza un fragmento del texto de un CV. 'texto_actual' se copia TAL CUAL del CV (de ver_cv) y debe aparecer una sola vez. " +
+            "Propone reemplazar un fragmento del texto de un CV (requiere aprobación del usuario). 'texto_actual' se copia TAL CUAL del CV (de ver_cv) y debe aparecer una sola vez. " +
             "Para eliminar un fragmento, envía 'texto_nuevo' vacío.",
             new JsonObject
             {
@@ -40,7 +43,7 @@ public class HerramientasCv(ICvUsuarioClient cvs, string accessToken) : IEjecuto
             "cv_id", "texto_actual", "texto_nuevo"),
 
         Def("agregar_texto_cv",
-            "Agrega texto al final de un CV, en una línea nueva. Para un título de sección usa '## Título' y para una lista '- elemento'.",
+            "Propone agregar texto al final de un CV (requiere aprobación del usuario), en una línea nueva. Para un título de sección usa '## Título' y para una lista '- elemento'.",
             new JsonObject
             {
                 ["cv_id"] = Texto("Id del CV."),
@@ -97,9 +100,9 @@ public class HerramientasCv(ICvUsuarioClient cvs, string accessToken) : IEjecuto
     private async Task<ResultadoHerramienta> VerAsync(Guid cvId, CancellationToken ct)
     {
         var r = await cvs.ObtenerAsync(accessToken, cvId, ct);
-        if (!r.Exito) return Error(r.Mensaje ?? "No se pudo consultar el CV.");
+        if (r.Cv is null) return Error(r.Mensaje ?? "No se pudo consultar el CV.");
 
-        var texto = Normalizar(r.Cv!.TextoPlano);
+        var texto = borradores.TryGetValue(cvId, out var borrador) ? borrador.TextoPropuesto : Normalizar(r.Cv!.TextoPlano);
         if (texto.Length == 0) return Ok($"El CV «{r.Cv.Titulo}» todavía no tiene texto.");
 
         var recortado = texto.Length > MaxCaracteresVista;
@@ -155,25 +158,39 @@ public class HerramientasCv(ICvUsuarioClient cvs, string accessToken) : IEjecuto
             (texto.Length == 0 ? agregado : texto.TrimEnd() + "\n" + agregado, null));
     }
 
-    /// <summary>Lee el CV, aplica el cambio sobre su texto y lo guarda. Usuarios valida el resultado.</summary>
+    /// <summary>Acumula cambios propuestos sin escribir el CV original.</summary>
     private async Task<ResultadoHerramienta> ModificarAsync(
         Guid cvId, CancellationToken ct, Func<string, (string? Nuevo, string? Error)> cambio)
     {
         var lectura = await cvs.ObtenerAsync(accessToken, cvId, ct);
         if (!lectura.Exito) return Error(lectura.Mensaje ?? "No se pudo consultar el CV.");
 
-        var actual = Normalizar(lectura.Cv!.TextoPlano);
+        var cv = lectura.Cv!;
+        if (!borradores.TryGetValue(cvId, out var borrador))
+        {
+            if (borradores.Count >= 5) return Error("Revisá las propuestas actuales antes de editar más CV.");
+            var original = Normalizar(cv.TextoPlano);
+            if (original.Length > 50000) return Error("El CV excede el tamaño permitido para revisión.");
+            borrador = new PropuestaCvChat { CvId = cvId, Titulo = cv.Titulo, VersionOriginal = cv.Version,
+                TextoOriginal = original, TextoPropuesto = original };
+            borradores[cvId] = borrador;
+        }
+        if (cv.Version != borrador.VersionOriginal) return Error("El CV cambió durante la propuesta. Volvé a consultarlo en otro mensaje.");
+        var actual = borrador.TextoPropuesto;
         var (nuevo, error) = cambio(actual);
 
         if (error is not null) return Error(error);
         if (nuevo == actual) return Ok("No hubo cambios: el CV ya tenía ese contenido.");
         if (string.IsNullOrWhiteSpace(nuevo)) return Error("El CV quedaría vacío, así que no se aplicó el cambio.");
 
-        var guardado = await cvs.ActualizarTextoAsync(accessToken, cvId, nuevo, lectura.Cv.Version, ct);
-
-        return guardado.Exito
-            ? Ok($"CV «{lectura.Cv.Titulo}» actualizado.")
-            : Error($"No se guardó: {guardado.Mensaje}. Si el CV cambió, volvé a leerlo antes de editarlo.");
+        nuevo = Normalizar(nuevo).Trim();
+        if (nuevo.Any(c => char.IsControl(c) && c is not ('\n' or '\t' or '\r')))
+            return Error("La propuesta contiene caracteres inválidos.");
+        try { _ = new UTF8Encoding(false, true).GetByteCount(nuevo); }
+        catch (EncoderFallbackException) { return Error("La propuesta contiene caracteres inválidos."); }
+        if (nuevo.Length > 50000) return Error("La propuesta excede el máximo de 50000 caracteres.");
+        borrador.TextoPropuesto = nuevo;
+        return Ok($"Propuesta para el CV «{cv.Titulo}» preparada. No se guardó ningún cambio. La persona debe revisarla y aprobarla desde el portal.");
     }
 
     // Los saltos de línea se unifican para que un fragmento con "\n" coincida aunque el CV tenga "\r\n".

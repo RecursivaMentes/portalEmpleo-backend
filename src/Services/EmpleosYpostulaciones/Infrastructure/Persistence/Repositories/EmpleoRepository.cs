@@ -15,14 +15,16 @@ public class EmpleoRepository(AppDbContext db) : IEmpleoRepository
             e.Ubicacion, e.Modalidad, e.TipoContrato, e.FechaCierre))
         .FirstOrDefaultAsync(ct);
 
-    public async Task<List<EmpleoResultado>> BuscarPublicadosAsync(
-        BuscarEmpleosFiltro filtros,
-        CancellationToken cancellationToken = default)
+    private IQueryable<Empleo> Publicados()
     {
-        IQueryable<Empleo> query = db.Empleos
-            .AsNoTracking()
-            .Where(e => e.Estado == EstadoEmpleo.Publicado &&
-                (!e.FechaCierre.HasValue || e.FechaCierre > DateTime.UtcNow));
+        var ahora = DateTime.UtcNow;
+        return db.Empleos.AsNoTracking().Where(e => e.Estado == EstadoEmpleo.Publicado &&
+            (!e.FechaCierre.HasValue || e.FechaCierre > ahora));
+    }
+
+    private IQueryable<Empleo> Filtrar(BuscarEmpleosFiltro filtros)
+    {
+        var query = Publicados();
 
         if (!string.IsNullOrWhiteSpace(filtros.Busqueda))
         {
@@ -61,7 +63,12 @@ public class EmpleoRepository(AppDbContext db) : IEmpleoRepository
                 e.SalarioMin.Value >= filtros.SalarioMin.Value);
         }
 
-        query = filtros.Orden?.ToLowerInvariant() switch
+        return query;
+    }
+
+    private static IOrderedQueryable<Empleo> Ordenar(IQueryable<Empleo> query, string? orden)
+    {
+        IOrderedQueryable<Empleo> ordenada = orden?.ToLowerInvariant() switch
         {
             "titulo_asc" => query.OrderBy(e => e.Titulo),
             "titulo_desc" => query.OrderByDescending(e => e.Titulo),
@@ -71,8 +78,27 @@ public class EmpleoRepository(AppDbContext db) : IEmpleoRepository
             _ => query.OrderByDescending(e => e.FechaPublicacion)
         };
 
-        return await query
-            .Select(e => new EmpleoResultado(
+        return ordenada.ThenBy(e => e.Id);
+    }
+
+    public Task<List<EmpleoResultado>> BuscarPublicadosAsync(BuscarEmpleosFiltro filtros, CancellationToken cancellationToken = default) =>
+        Proyectar(Ordenar(Filtrar(filtros), filtros.Orden)).ToListAsync(cancellationToken);
+
+    public async Task<PaginaEmpleos> BuscarPaginaAsync(BuscarEmpleosFiltro filtros, int pagina, int porPagina, CancellationToken ct = default)
+    {
+        var query = Filtrar(filtros);
+        var total = await query.CountAsync(ct);
+        var ultima = Math.Max(1, (int)Math.Ceiling(total / (double)porPagina));
+        pagina = Math.Clamp(pagina, 1, ultima);
+        var items = await Proyectar(Ordenar(query, filtros.Orden).Skip((pagina - 1) * porPagina).Take(porPagina)).ToListAsync(ct);
+        return new PaginaEmpleos(items, total, pagina, porPagina);
+    }
+
+    public Task<List<EmpleoResultado>> BuscarReferenciasAsync(Guid[] ids, CancellationToken ct = default) =>
+        Proyectar(Publicados().Where(e => ids.Contains(e.Id))).ToListAsync(ct);
+
+    private static IQueryable<EmpleoResultado> Proyectar(IQueryable<Empleo> query) =>
+        query.Select(e => new EmpleoResultado(
                 e.Id,
                 e.Titulo,
                 e.Descripcion,
@@ -84,7 +110,5 @@ public class EmpleoRepository(AppDbContext db) : IEmpleoRepository
                 e.SalarioMax,
                 e.FechaPublicacion,
                 e.EmpresaId
-            ))
-            .ToListAsync(cancellationToken);
-    }
+            ));
 }

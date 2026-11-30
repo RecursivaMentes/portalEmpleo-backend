@@ -8,8 +8,9 @@ namespace Usuarios.Api.Controllers;
 
 [ApiController]
 [Route("api/auth")]
-public class AuthController(AuthService authService, IWebHostEnvironment environment) : ControllerBase
+public class AuthController(AuthService authService, IWebHostEnvironment environment, ISesionesRefresh? sesiones = null) : ControllerBase
 {
+    [EnableRateLimiting("auth-login")]
     [HttpPost("login")]
     public async Task<IActionResult> Login(
         [FromBody] LoginRequest request,
@@ -26,31 +27,50 @@ public class AuthController(AuthService authService, IWebHostEnvironment environ
             });
         }
 
-        var cookieOptions = new CookieOptions
-        {
-            HttpOnly = true, // Protege el token contra ataques XSS
-            Secure = !environment.IsDevelopment(),   // Requiere HTTPS
-            SameSite = SameSiteMode.Lax, // Cambia a SameSiteMode.None si el front está en otro dominio/puerto
-            Expires = response.ExpiresAtUtc
-        };
+        EscribirCookies(response);
+        return Ok(new { message = "Sesión iniciada correctamente.", expiresAtUtc = response.ExpiresAtUtc });
+    }
 
-        Response.Cookies.Append("AuthToken", response.AccessToken, cookieOptions);
+    private CookieOptions OpcionesCookie(string path, DateTime? vence = null) => new()
+    {
+        HttpOnly = true, Secure = !environment.IsDevelopment(), SameSite = SameSiteMode.Lax,
+        Path = path, Expires = vence
+    };
+    private void EscribirCookies(LoginResponse sesion)
+    {
+        Response.Cookies.Append("AuthToken", sesion.AccessToken, OpcionesCookie("/", sesion.ExpiresAtUtc));
+        if (sesion.RefreshToken is not null)
+            Response.Cookies.Append("RefreshToken", sesion.RefreshToken, OpcionesCookie("/api/auth", sesion.RefreshExpiresAtUtc));
+        Response.Headers.CacheControl = "no-store";
+    }
+    private void BorrarCookies()
+    {
+        Response.Cookies.Delete("AuthToken", OpcionesCookie("/"));
+        Response.Cookies.Delete("RefreshToken", OpcionesCookie("/api/auth"));
+    }
 
-        return Ok(new { message = "Sesión iniciada correctamente." });
+    [AllowAnonymous]
+    [EnableRateLimiting("session-refresh")]
+    [HttpPost("refresh")]
+    public async Task<IActionResult> Refresh(CancellationToken ct)
+    {
+        if (sesiones is null || !Request.Cookies.TryGetValue("RefreshToken", out var token))
+            return Unauthorized(new { message = "La sesión venció. Volvé a iniciar sesión." });
+        var resultado = await sesiones.RenovarAsync(token, ct);
+        if (resultado.EnCurso) return Conflict(new { codigoError = "RENOVACION_EN_CURSO", message = "La sesión se está renovando en otra pestaña." });
+        if (resultado.Sesion is null)
+            return Unauthorized(new { message = "La sesión venció. Volvé a iniciar sesión." });
+        EscribirCookies(resultado.Sesion);
+        return Ok(new { expiresAtUtc = resultado.Sesion.ExpiresAtUtc });
     }
 
     [AllowAnonymous]
     [HttpPost("logout")]
-    public IActionResult Logout()
+    public async Task<IActionResult> Logout(CancellationToken ct = default)
     {
-        // Debe coincidir con las opciones de SameSite/Secure usadas al crearla
-        Response.Cookies.Delete("AuthToken", new CookieOptions
-        {
-            HttpOnly = true,
-            Secure = !environment.IsDevelopment(),
-            SameSite = SameSiteMode.Lax // Igual que en Login
-        });
-
+        if (sesiones is not null && Request.Cookies.TryGetValue("RefreshToken", out var token))
+            await sesiones.RevocarAsync(token, ct);
+        BorrarCookies();
         return Ok(new { message = "Sesión cerrada correctamente." });
     }
 
@@ -191,6 +211,7 @@ public class AuthController(AuthService authService, IWebHostEnvironment environ
             });
         }
 
+        BorrarCookies();
         return Ok(new
         {
             message = "Contraseña actualizada correctamente."
@@ -221,6 +242,7 @@ public class AuthController(AuthService authService, IWebHostEnvironment environ
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting("password-recovery")]
     [HttpPost("reset-password")]
     public async Task<IActionResult> ResetPassword(
         [FromBody] ResetPasswordRequest request,

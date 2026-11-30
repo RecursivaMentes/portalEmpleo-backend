@@ -10,7 +10,7 @@ public class AuthService(
     ITokenService tokens,
     IPasswordResetTokenService passwordResetTokens,
     IEmailService emailService,
-    Application.Notificaciones.NotificacionService? notificaciones = null)
+    Application.Notificaciones.NotificacionService? notificaciones = null, ISesionesRefresh? sesiones = null)
 {
     public async Task<LoginResponse?> LoginAsync(
         LoginRequest request,
@@ -30,9 +30,10 @@ public class AuthService(
 
         var result = tokens.GenerateToken(usuario);
 
-        return new LoginResponse(
-            result.AccessToken,
-            result.ExpiresAtUtc);
+        var respuesta = new LoginResponse(result.AccessToken, result.ExpiresAtUtc);
+        if (sesiones is null) return respuesta;
+        var refresh = await sesiones.CrearAsync(usuario, cancellationToken);
+        return respuesta with { RefreshToken = refresh.Token, RefreshExpiresAtUtc = refresh.Vencimiento };
     }
 
     public async Task<bool> RegisterAsync(

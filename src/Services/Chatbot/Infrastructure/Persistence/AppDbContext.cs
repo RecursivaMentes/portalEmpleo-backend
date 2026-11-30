@@ -10,6 +10,7 @@ public class AppDbContext : DbContext
     // Tablas exclusivas de este microservicio
     public DbSet<Chat> Chats { get; set; }
     public DbSet<Mensaje> Mensajes { get; set; }
+    public DbSet<PropuestaCvChat> PropuestasCvChat { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

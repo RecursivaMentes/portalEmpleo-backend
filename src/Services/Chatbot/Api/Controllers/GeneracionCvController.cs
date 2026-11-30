@@ -26,11 +26,22 @@ public class GeneracionCvController(GeneracionCvService generacion, ILogger<Gene
 
         request ??= new GenerarCvRequest();
 
+        if (string.IsNullOrWhiteSpace(request.PuestoObjetivo) &&
+            string.IsNullOrWhiteSpace(request.ContextoOferta) &&
+            string.IsNullOrWhiteSpace(request.Indicaciones))
+            return BadRequest(new { message = "Completá al menos el puesto objetivo, la descripción de la oferta o las indicaciones para la IA." });
+
         if (request.PuestoObjetivo is { Length: > GeneracionCvService.MaxLargoPuestoObjetivo })
             return BadRequest(new
             {
                 message = $"El puesto objetivo no puede superar los {GeneracionCvService.MaxLargoPuestoObjetivo} caracteres."
             });
+
+        if (request.ContextoOferta is { Length: > GeneracionCvService.MaxLargoContextoOferta })
+            return BadRequest(new { message = $"La descripción de la oferta no puede superar los {GeneracionCvService.MaxLargoContextoOferta} caracteres." });
+
+        if (request.Indicaciones is { Length: > GeneracionCvService.MaxLargoIndicaciones })
+            return BadRequest(new { message = $"Las indicaciones no pueden superar los {GeneracionCvService.MaxLargoIndicaciones} caracteres." });
 
         ResultadoGeneracion resultado;
         try

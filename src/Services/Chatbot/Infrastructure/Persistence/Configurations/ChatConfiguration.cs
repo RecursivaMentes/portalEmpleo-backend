@@ -10,6 +10,7 @@ public class ChatConfiguration : IEntityTypeConfiguration<Chat>
     {
         builder.ToTable("chats");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.Titulo).HasMaxLength(100);
 
         builder.Property(x => x.Tipo).HasConversion<string>().HasMaxLength(30);
 

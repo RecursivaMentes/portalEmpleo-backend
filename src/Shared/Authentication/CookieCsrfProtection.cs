@@ -10,7 +10,8 @@ public static class CookieCsrfProtection
     {
         if (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method) ||
             HttpMethods.IsOptions(request.Method) || HttpMethods.IsTrace(request.Method) ||
-            !AuthenticatedToken.UsesCookie(request))
+            !(AuthenticatedToken.UsesCookie(request) ||
+              (request.Path.StartsWithSegments("/api/auth") && request.Cookies.ContainsKey("RefreshToken"))))
             return true;
 
         var configuredOrigin = expectedOrigin.TrimEnd('/');

@@ -38,6 +38,7 @@ public static class DependencyInjection
         services.AddScoped<IPerfilLaboralRepository, PerfilLaboralRepository>();
         services.AddScoped<IPasswordService, PasswordService>();
         services.AddScoped<ITokenService, JwtTokenService>();
+        services.AddScoped<ISesionesRefresh, SesionesRefresh>();
         services.AddScoped<IPasswordResetTokenService, PasswordResetTokenService>();
         services.AddScoped<IEmailService, GmailEmailService>();
 
